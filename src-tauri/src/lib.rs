@@ -103,6 +103,9 @@ fn recorder() -> impl FnMut(&Signal) {
                 hook.message = None;
                 hook.result = None;
                 hook.todos = None;
+                if let Some(plan) = hook.plan.as_mut() {
+                    plan.items = None;
+                }
                 if let Some(task) = hook.task.as_mut() {
                     task.text = None;
                 }

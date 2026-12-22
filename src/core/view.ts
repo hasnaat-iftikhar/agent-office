@@ -129,6 +129,13 @@ const visibleTodos = (world: World, todos: Todo[]): Todo[] => (world.privateName
 
 const visibleCalls = (world: World, calls: Iterable<Call>): Call[] => [...calls].map(({ target, ...call }) => (target && !world.privateNames ? { ...call, target } : call));
 
+/** Helpers can run in the background after their parent's turn has ended. The parent is then waiting on them, not resting. */
+function present(session: Session, agent: Agent): Agent {
+  const resting = agent.status === 'idle' || agent.status === 'finished';
+  const busy = resting && descendants(session, agent.id).some((each) => each.status === 'working' || each.status === 'needs-you');
+  return busy ? { ...agent, status: 'working', activity: 'thinking', tool: 'Agent' } : agent;
+}
+
 function toMember(world: World, session: Session, agent: Agent, label: string): DeskMember {
   const team = descendants(session, agent.id);
   return {
@@ -158,6 +165,7 @@ const toSessionView = (world: World, session: Session): SessionView => {
     status,
     dim: session.endedAt !== undefined || (status === 'idle' && world.now - session.lastAt >= TIMING.dimAfter),
     agents: [...session.agents.values()]
+      .map((agent) => present(session, agent))
       .sort((a, b) => Number(b.id === MAIN) - Number(a.id === MAIN) || PRIORITY.indexOf(a.status) - PRIORITY.indexOf(b.status))
       .map(({ type, status: each, activity }) => ({ type, status: each, activity })),
     todos: visibleTodos(world, mainAgent(session).todos),
@@ -218,7 +226,7 @@ export function room(world: World, sessionId: string, ownerId: string = MAIN): S
   const byType = groupBy(children, (agent) => agent.type);
   const desks: DeskView[] = [...byType].map(([type, agents]) => toDesk(world, session, type, agents));
   if (ownerId === MAIN) {
-    const main = mainAgent(session);
+    const main = present(session, mainAgent(session));
     desks.unshift({
       key: MAIN,
       type: 'Main agent',
@@ -232,7 +240,8 @@ export function room(world: World, sessionId: string, ownerId: string = MAIN): S
   return seat(world, `room:${sessionId}:${ownerId}`, desks, CAPACITY.room, (desk) => desk.key);
 }
 
-function toDesk(world: World, session: Session, type: string, agents: Agent[]): DeskView {
+function toDesk(world: World, session: Session, type: string, seated: Agent[]): DeskView {
+  const agents = seated.map((agent) => present(session, agent));
   const members = agents.map((agent, i) => toMember(world, session, agent, agents.length > 1 ? `${type} ${i + 1}` : type));
   const lead = agents.find((agent) => agent.status === 'needs-you') ?? agents.find((agent) => agent.status === 'working') ?? agents[0]!;
   return {

@@ -3,7 +3,7 @@ import type { Signal } from '../core/signals';
 import { building, moments, office, projectTint, room, strip, waiting, type DeskMember, type DeskView, type SessionView, type WaitingView } from '../core/view';
 import { advance, apply, createWorld, MAIN, markSeen, type Activity, type Status, type World } from '../core/world';
 import { demo } from '../sim/scenarios';
-import { deskCard, TABS, type Tab } from './card';
+import { deskCard, TABS, toolLabel, type Tab } from './card';
 import { el } from './dom';
 import { toolIcon, type RoomObject } from './pixel';
 import type { Pose } from './pose';
@@ -682,7 +682,7 @@ export class App {
       const seated = [...desk.members].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status)).slice(0, 3);
       return {
         key: desk.key, title: desk.members.length === 1 ? desk.members[0]!.label : desk.type, status: desk.status, dark: false, tint: projectTint(world, place.project),
-        detail: gone ? 'left the office' : desk.status === 'working' ? (desk.tool === 'Agent' ? 'waiting on team' : (desk.tool ?? 'thinking')) : MARKS[desk.status][1],
+        detail: gone ? 'left the office' : desk.status === 'working' ? (desk.tool === 'Agent' ? 'waiting on team' : (desk.tool ? toolLabel(desk.tool) : 'thinking')) : MARKS[desk.status][1],
         people: gone ? [] : seated.map((member) => ({ id: member.id, type: desk.key === MAIN ? MAIN : desk.type, pose: pose(member) })),
         todos: desk.todos.map((todo) => todo.status),
         calls: desk.members.flatMap((member) => member.calls).map((call) => toolIcon(call.tool)),

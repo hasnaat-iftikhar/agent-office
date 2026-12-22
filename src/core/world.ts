@@ -38,6 +38,8 @@ export interface Agent {
   /** The Agent tool call that started it. Confirmed by the meta file or by PostToolUse. */
   spawnId?: string;
   spawnConfirmed: boolean;
+  /** Its SubagentStart has arrived. */
+  started?: boolean;
   status: Status;
   activity: Activity;
   tool?: string;
@@ -275,12 +277,18 @@ function applyHook(world: World, s: HookSignal): void {
       if (s.spawnedAgentId && s.toolUseId) link(session, s.spawnedAgentId, s.toolUseId);
       if (s.file && s.event === 'PostToolUse') passFile(world, session, agent.id, s);
       if (s.todos) agent.todos = s.todos;
+      if (s.plan) changePlan(agent, s.plan);
       if (s.task) changeTask(session, agent, s.task);
       // A parallel tool finishing must not lower a hand raised for another one.
       const stillWaiting = agent.status === 'needs-you' && agent.tool !== undefined && agent.tool !== s.tool;
       // Claude Code can report the last tool after the agent has stopped. That must not bring it back to work.
       const late = !call && (agent.leftAt !== undefined || agent.status === 'finished' || agent.status === 'failed');
       if (!stillWaiting && !late) work(agent);
+      // Its last act. Counts as the end even if the SubagentStop never arrives.
+      if (s.tool === 'SubagentHandback' && agent.id !== MAIN && agent.leftAt === undefined) {
+        rest(agent, 'finished');
+        agent.leftAt = s.at;
+      }
       break;
     }
 
@@ -308,6 +316,12 @@ function applyHook(world: World, s: HookSignal): void {
       break;
 
     case 'SubagentStart':
+      // A start that arrives after the stop is a delayed one, not a new job.
+      if (agent.leftAt !== undefined && !agent.started) {
+        agent.started = true;
+        break;
+      }
+      agent.started = true;
       work(agent);
       if (agent.parentId) {
         happened(world, { at: s.at, sessionId: session.id, kind: 'task', from: agent.parentId, to: agent.id, ...(agent.description ? { text: agent.description } : {}) });
@@ -330,6 +344,18 @@ function applyHook(world: World, s: HookSignal): void {
       rest(agent, 'failed');
       break;
   }
+}
+
+function changePlan(agent: Agent, { items, advance, done }: NonNullable<HookSignal['plan']>): void {
+  if (items) agent.todos = items;
+  const current = agent.todos.find((todo) => todo.status === 'in_progress');
+  if (advance && current) current.status = 'completed';
+  for (const place of done) {
+    const todo = agent.todos[place - 1];
+    if (todo) todo.status = 'completed';
+  }
+  const next = agent.todos.find((todo) => todo.status === 'pending');
+  if (advance && next) next.status = 'in_progress';
 }
 
 /** A team shares one task list, so a change can land on an item another agent created. */

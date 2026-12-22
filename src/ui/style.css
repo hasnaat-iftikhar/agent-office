@@ -59,7 +59,7 @@ header { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 
 .scene { position: relative; flex: 1; min-height: 0; background: #1c1d21; }
 .scene canvas { display: block; }
 .keys button { position: absolute; pointer-events: none; }
-.keys button:focus-visible { outline: 3px solid #8fc7ff; outline-offset: -4px; }
+.keys button:focus { outline: 3px solid #8fc7ff; outline-offset: -4px; }
 .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--quiet); pointer-events: none; }
 footer { display: flex; align-items: center; gap: 4px; min-height: 0; padding: 0 8px; border-top: 3px solid var(--edge); background: var(--raised); }
 footer > * { margin: 4px 0; }

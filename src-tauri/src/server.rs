@@ -4,12 +4,12 @@ use crate::place::{locate, Place};
 use crate::signal::{text, Hook, Meta, Signal};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tiny_http::{Header, Method, Request, Response, Server};
+use tiny_http::{Header, Method, Request, Server, StatusCode};
 
 pub const PORT: u16 = 47831;
 const LARGEST_BODY: u64 = 32 * 1024 * 1024;
@@ -44,13 +44,22 @@ fn refusal(request: &Request, token: &str) -> Option<u16> {
     }
 }
 
+/// Asks the client to close the connection. tiny_http gives each open one a thread, and when two arrive
+/// together it can leave one waiting until another closes, which is long enough for Claude Code to give up on the hook.
+fn answer(request: Request, status: u16) {
+    let reason = StatusCode(status).default_reason_phrase();
+    let mut writer = request.into_writer();
+    let _ = write!(writer, "HTTP/1.1 {status} {reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    let _ = writer.flush();
+}
+
 pub fn start(token: String, signals: Sender<Signal>) -> Result<(), String> {
     let server = Server::http(("127.0.0.1", PORT)).map_err(|error| error.to_string())?;
     let (bodies, inbox) = channel::<(u64, Vec<u8>)>();
     thread::spawn(move || {
         for mut request in server.incoming_requests() {
             if let Some(status) = refusal(&request, &token) {
-                let _ = request.respond(Response::empty(status));
+                answer(request, status);
                 continue;
             }
             let mut body = Vec::new();
@@ -58,7 +67,7 @@ pub fn start(token: String, signals: Sender<Signal>) -> Result<(), String> {
                 .as_reader()
                 .take(LARGEST_BODY)
                 .read_to_end(&mut body);
-            let _ = request.respond(Response::empty(200));
+            answer(request, 200);
             let _ = bodies.send((now(), body));
         }
     });

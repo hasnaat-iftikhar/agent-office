@@ -46,6 +46,8 @@ pub struct Hook {
     /// The whole to-do list, from a finished TodoWrite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub todos: Option<Vec<Todo>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
     /// One change to the task list, from a finished TaskCreate or TaskUpdate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskChange>,
@@ -76,8 +78,32 @@ pub struct TaskChange {
     pub status: Option<String>,
 }
 
-fn todos(input: &Value) -> Option<Vec<Todo>> {
-    let items = input.get("todos")?.as_array()?;
+/// The Claude desktop app keeps its to-do list in a tool of its own. `items` replaces the list, the rest moves it along.
+#[derive(Clone, Debug, Serialize)]
+pub struct Plan {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<Todo>>,
+    pub advance: bool,
+    /// Counted from 1.
+    pub done: Vec<u64>,
+}
+
+const PLAN_TOOL: &str = "mcp__ccd_turn__update_plan";
+
+fn plan(input: &Value) -> Plan {
+    Plan {
+        items: todos(input, "items"),
+        advance: input.get("advance").and_then(Value::as_bool) == Some(true),
+        done: input
+            .get("done")
+            .and_then(Value::as_array)
+            .map(|places| places.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default(),
+    }
+}
+
+fn todos(input: &Value, key: &str) -> Option<Vec<Todo>> {
+    let items = input.get(key)?.as_array()?;
     Some(
         items
             .iter()
@@ -211,7 +237,10 @@ impl Hook {
         let done = input.filter(|_| event == "PostToolUse");
         let list = done
             .filter(|_| tool.as_deref() == Some("TodoWrite"))
-            .and_then(todos);
+            .and_then(|input| todos(input, "todos"));
+        let plan = done
+            .filter(|_| tool.as_deref() == Some(PLAN_TOOL))
+            .map(plan);
         let task = done.and_then(|input| {
             task_change(tool.as_deref()?, input, payload.get("tool_response"))
         });
@@ -236,6 +265,7 @@ impl Hook {
             target,
             message,
             todos: list,
+            plan,
             task,
             result,
             tool,

@@ -3,6 +3,9 @@ import type { Todo } from '../core/signals';
 import type { DeskMember, DeskView } from '../core/view';
 import { el } from './dom';
 
+/** Tools from connected servers are called mcp__server__tool_name. Only the last part means something here. */
+export const toolLabel = (tool: string): string => tool.replace(/^mcp__.*?__/, '').replaceAll('_', ' ');
+
 export type Tab = 'todo' | 'work' | 'files' | 'status';
 
 export const TABS: Record<Tab, string> = { todo: 'To-do', work: 'Work', files: 'Files', status: 'Status' };
@@ -62,7 +65,7 @@ function todoTab(input: CardInput): Node[] {
 }
 
 function callRow(call: Call, right: string): HTMLElement {
-  return el('li', { class: call.failed ? 'call failed' : 'call' }, el('b', {}, call.tool), el('span', {}, call.target ?? ''), el('small', {}, right));
+  return el('li', { class: call.failed ? 'call failed' : 'call' }, el('b', {}, toolLabel(call.tool)), el('span', {}, call.target ?? ''), el('small', {}, right));
 }
 
 function workTab(input: CardInput): Node[] {
@@ -88,8 +91,8 @@ function filesTab(input: CardInput): Node[] {
 function statusTab(input: CardInput): Node[] {
   return [
     ...perMember(input, (member) => [
-      ...fact('Right now', member.status === 'working' ? (member.tool === 'Agent' ? 'Waiting on their team' : member.tool ? `Using ${member.tool}` : 'Thinking') : STATE[member.status]),
-      ...fact('Asking for', member.status === 'needs-you' && member.waitingFor ? (member.tool ? `${member.waitingFor} to use ${member.tool}` : member.waitingFor) : undefined),
+      ...fact('Right now', member.status === 'working' ? (member.tool === 'Agent' ? 'Waiting on their team' : member.tool ? `Using ${toolLabel(member.tool)}` : 'Thinking') : STATE[member.status]),
+      ...fact('Asking for', member.status === 'needs-you' && member.waitingFor ? (member.tool ? `${member.waitingFor} to use ${toolLabel(member.tool)}` : member.waitingFor) : undefined),
       ...fact(member.status === 'needs-you' ? 'Waiting for you' : 'For', member.since > 0 ? ago(input.now - member.since) : undefined),
       ...fact('Assigned task', member.description),
       ...(member.team > 0 ? [el('button', { class: 'primary', onClick: () => input.openTeam(member.id) }, `Open their team (${member.team})`)] : []),
