@@ -10,7 +10,7 @@
 
 [Install](#install) · [Connect Claude Code](#connect-claude-code) · [Problems and fixes](#problems-and-fixes) · [Contribute](CONTRIBUTING.md)
 
-![Agent Office, a Claude Code agent monitor: a building with three projects, a team of agents at work, one agent's to-do list, and an agent raising a hand for permission](docs/images/demo.gif)
+![Agent Office: Claude Code agents at their desks in a pixel office](docs/images/banner.png)
 
 </div>
 
@@ -26,6 +26,8 @@ Agent Office is an open-source monitor for [Claude Code](https://code.claude.com
 - **It stays on your computer.** No account, no server and no tracking.
 
 ## A look inside
+
+![Agent Office, a Claude Code agent monitor: a building with three projects, a team of agents at work, one agent's to-do list, and an agent raising a hand for permission](docs/images/demo.gif)
 
 | The building: one window per project | A conversation: the main agent and its team |
 | :---: | :---: |
