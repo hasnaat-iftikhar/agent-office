@@ -97,6 +97,10 @@ fn recorder() -> impl FnMut(&Signal) {
                 hook.file = None;
                 hook.message = None;
                 hook.result = None;
+                hook.todos = None;
+                if let Some(task) = hook.task.as_mut() {
+                    task.text = None;
+                }
                 if let Some(spawn) = hook.spawn.as_mut() {
                     spawn.description = None;
                     spawn.name = None;

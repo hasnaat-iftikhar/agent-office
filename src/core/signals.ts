@@ -1,7 +1,16 @@
 /**
  * What the desktop shell sends the core. Prompts, commands and tool output never cross this line.
- * Task names, file paths and one-line summaries do, for the speech bubbles.
+ * Task names, to-do items, file paths and one-line summaries do, for the bubbles and the wall.
  */
+
+export type TodoStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface Todo {
+  /** Set for items of the task list. TodoWrite items have none. */
+  id?: string;
+  text: string;
+  status: TodoStatus;
+}
 
 export interface ProjectRef {
   /** Path that identifies the project: the git common dir, or the launch folder. */
@@ -53,6 +62,10 @@ export interface HookSignal {
   file?: string;
   /** Set on PreToolUse of SendMessage. */
   message?: { to: string; summary?: string };
+  /** Set on PostToolUse of TodoWrite: the whole list. */
+  todos?: Todo[];
+  /** Set on PostToolUse of TaskCreate and TaskUpdate: one change to the task list. */
+  task?: { id: string; text?: string; status?: TodoStatus | 'deleted' };
   /** Set on SubagentStop: the first line of the report. */
   result?: string;
 }

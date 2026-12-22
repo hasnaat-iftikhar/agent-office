@@ -1,19 +1,18 @@
 // The desktop shell forbids generated code, which Pixi uses by default.
 import 'pixi.js/unsafe-eval';
-import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
+import { Application, Container, Graphics, Text } from 'pixi.js';
 import type { Status } from '../core/world';
-import { loadArt, paintedRig, PAINTED_HEIGHT, texture } from './painted';
-import { color, type Pose, type Rig } from './rig';
+import { chip, icon, loadArt, PIXEL_FONT, Room, ROOM, type Icon, type NoteStatus } from './pixel';
+import { color, type Pose } from './pose';
 
 export interface Figure {
   type: string;
   pose: Pose;
 }
 
-/** One clickable place in the grid: an office, a team area or a desk. The scene draws all levels from this. */
+/** One lit window: an office, a conversation or an agent's desk. The scene draws all levels from this. */
 export interface Cell {
   key: string;
-  kind: 'office' | 'area' | 'desk';
   title: string;
   detail: string;
   status: Status;
@@ -21,13 +20,15 @@ export interface Cell {
   /** Hue in degrees. */
   tint: number;
   figures: Figure[];
+  /** The to-do list pinned on the wall. */
+  todos: NoteStatus[];
   /** Agents at this desk, when more than one. */
   count?: number;
-  /** Agents below this one. Lights up the monitor. */
+  /** Agents below this one. */
   team?: number;
 }
 
-/** Something passing between two desks: a task, a report, a file or a message. */
+/** Something passing between two windows: a task, a report, a file or a message. */
 export interface Pass {
   from: string;
   to: string;
@@ -35,7 +36,7 @@ export interface Pass {
   text?: string;
 }
 
-const PASS_ICON: Record<Pass['kind'], string> = { task: '📋', report: '📄', file: '📁', message: '💬' };
+const PASS_ICON: Record<Pass['kind'], Icon> = { task: 'task', report: 'file', file: 'folder', message: 'bubble' };
 const FLIGHT = 1.4;
 const SPEECH = 2.8;
 /** Seconds between two passes, so bubbles never sit on top of each other. */
@@ -57,86 +58,117 @@ export interface Grid {
   cells: (Cell | undefined)[];
 }
 
-const STATUS: Record<Status, { fill: number; mark: string }> = {
-  'needs-you': { fill: 0xffb020, mark: '' },
-  failed: { fill: 0xe5484d, mark: '×' },
-  working: { fill: 0x3e8bff, mark: '•••' },
-  finished: { fill: 0x30a46c, mark: '✓' },
-  idle: { fill: 0x6a6780, mark: '' },
+const BADGE: Partial<Record<Status, { fill: number; ink: number; icon: Icon }>> = {
+  'needs-you': { fill: 0xffb020, ink: 0x2a1a00, icon: 'bang' },
+  failed: { fill: 0xe5484d, ink: 0xffffff, icon: 'cross' },
+  working: { fill: 0x3e8bff, ink: 0xffffff, icon: 'dots' },
+  finished: { fill: 0x30a46c, ink: 0xffffff, icon: 'check' },
 };
-const DARK = 0x191823;
 
-const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-const FRAME = 1000 / 30;
+const WALL = { base: 0x2a1840, line: 0x22122f, frame: 0x150a22, trim: 0x6b3d86, ledge: 0x8a52a0, ledgeLight: 0xb97cc0 };
+const PLATE = 36;
+const EDGE = 3;
+const FRAME = 1000 / 20;
 
-/**
- * Where desks stand in the painted room, as fractions of the scene: the main desk front and centre, helpers around it.
- * `y` is the floor line under the desk. Desks further back are drawn smaller.
- */
-const ROOM_SPOTS: [x: number, y: number][] = [
-  [0.5, 0.99], [0.2, 0.66], [0.8, 0.66], [0.5, 0.52], [0.1, 0.99], [0.9, 0.99], [0.3, 0.46], [0.7, 0.46],
-];
-
-/** The room card on office and team cells, in art units. Figures stand along its lower edge. */
-const CARD = { x: -56, y: -58, width: 112, height: 84 };
-
-function hand(): Graphics {
-  const g = new Graphics();
-  for (const [x, y] of [[-4.5, -6], [-1.7, -7.5], [1.1, -7], [3.9, -5]] as const) g.roundRect(x, y, 2.3, 9, 1.1);
-  return g.roundRect(-4.5, -1, 10.7, 8, 4).roundRect(-7, -0.5, 3.5, 5, 1.7).fill(0x2a1a00);
-}
+const label = (size: number, fill: number, weight: '400' | '700' = '400') => new Text({ style: { fontFamily: PIXEL_FONT, fontSize: size, fontWeight: weight, fill } });
 
 class CellView {
   readonly view = new Container();
-  private readonly art = new Container();
-  private readonly title = new Text({ style: { fontFamily: FONT, fontSize: 12.5, fontWeight: '600', fill: 0xffffff } });
-  private readonly detail = new Text({ style: { fontFamily: FONT, fontSize: 11, fontWeight: '600', fill: 0xf0ecfa, stroke: { color: DARK, width: 3, join: 'round' } } });
-  private readonly tag = new Graphics();
-  private readonly halo = new Graphics();
-  private rigs: Rig[] = [];
+  private readonly frame = new Graphics();
+  private readonly room = new Room();
+  private readonly mask = new Graphics();
+  private readonly alarm = new Graphics();
+  private readonly glow = new Graphics();
+  private readonly marks = new Container();
+  private readonly title = label(13, 0xffffff, '700');
+  private readonly detail = label(11, 0xd9c8ee);
   private badge: Container | undefined;
   private drawn = '';
   private cell: Cell | undefined;
-  /** Where the floor under a desk sits, in art units, so desks stand just above the name tag. */
-  private floor = 44;
-  private size = { width: 0, height: 0 };
+  private badgeY = 0;
+  /** Where the person sits, in scene coordinates relative to this view. */
+  private person = { x: 0, y: 0, top: 0 };
 
   constructor(onOpen: (cell: Cell) => void) {
     this.title.anchor.set(0.5, 0);
     this.detail.anchor.set(0.5, 0);
-    this.view.addChild(this.halo, this.art, this.tag, this.title, this.detail);
-    this.view.eventMode = 'static';
+    this.room.view.mask = this.mask;
+    this.view.addChild(this.frame, this.room.view, this.mask, this.alarm, this.glow, this.marks, this.title, this.detail);
     this.view.on('pointertap', () => this.cell && onOpen(this.cell));
-    this.view.on('pointerover', () => (this.halo.alpha = 1));
-    this.view.on('pointerout', () => (this.halo.alpha = 0));
+    this.view.on('pointerover', () => (this.glow.alpha = 1));
+    this.view.on('pointerout', () => (this.glow.alpha = 0));
   }
 
-  update(cell: Cell, width: number, height: number): void {
+  update(cell: Cell | undefined, width: number, height: number): void {
     this.cell = cell;
-    this.size = { width, height };
     const look = JSON.stringify([cell, width, height]);
     if (look === this.drawn) return;
     this.drawn = look;
 
-    const waits = cell.status === 'needs-you';
-    this.halo.clear().roundRect(4, 4, width - 8, height - 8, 12).fill({ color: waits ? 0xffb020 : 0xffffff, alpha: waits ? 0.14 : 0.07 });
-    this.halo.alpha = 0;
-    this.view.cursor = 'pointer';
+    const margin = 5;
+    const x = margin + 2;
+    const y = margin;
+    const w = Math.round(width - 2 * x);
+    const h = Math.round(height - margin - PLATE - 5);
+    const inner = { x: x + EDGE, y: y + EDGE, w: w - 2 * EDGE, h: h - 2 * EDGE };
 
-    this.fit(this.title, cell.title, width - 32);
-    this.fit(this.detail, cell.detail, width - 16);
-    this.title.position.set(width / 2, height - 40);
-    this.detail.position.set(width / 2, height - 19);
-    this.title.alpha = cell.dark ? 0.6 : 1;
-    const pill = this.title.width + 20;
-    this.tag.clear().roundRect((width - pill) / 2, height - 43, pill, 21, 10.5).fill({ color: DARK, alpha: 0.92 }).stroke({ color: waits ? 0xffb020 : 0x4a465e, width: 1 });
+    this.frame.clear();
+    chip(this.frame, x - 2, y - 2, w + 4, h + 4, EDGE, WALL.trim);
+    chip(this.frame, x, y, w, h, EDGE, WALL.frame);
+    this.frame.rect(x - 4, y + h + 2, w + 8, 4).fill(WALL.ledge).rect(x - 4, y + h + 2, w + 8, 1).fill(WALL.ledgeLight).rect(x - 2, y + h + 6, w + 4, 2).fill(WALL.frame);
+    this.mask.clear().rect(inner.x, inner.y, inner.w, inner.h).fill(0xffffff);
 
-    this.art.removeChildren().forEach((child) => child.destroy({ children: true }));
-    const scale = Math.min((width - 16) / 125, (height - 50) / 112);
-    this.art.scale.set(scale);
-    this.art.position.set(width / 2, 10 + 68 * scale);
-    this.floor = Math.min((height - 46 - 10) / scale - 68, 70);
-    this.draw(cell);
+    // The room covers the window with the desk in the middle. A wide window loses some floor and ceiling, not the head.
+    const scale = Math.max(inner.w / ROOM.inner.width, inner.h / ROOM.inner.height);
+    const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+    const left = clamp(inner.x + inner.w / 2 - ROOM.focus * scale, inner.x + inner.w - (ROOM.inner.x + ROOM.inner.width) * scale, inner.x - ROOM.inner.x * scale);
+    const top = clamp(inner.y + inner.h / 2 - ROOM.middle * scale, inner.y + inner.h - (ROOM.inner.y + ROOM.inner.height) * scale, inner.y - ROOM.inner.y * scale);
+    this.room.view.scale.set(scale);
+    this.room.view.position.set(left, top);
+    this.person = { x: left + 160 * scale, y: top + 160 * scale, top: top + 100 * scale };
+
+    const lead = cell?.figures.find((each) => each.pose === 'needs-you') ?? cell?.figures.find((each) => each.pose === 'failed') ?? cell?.figures[0];
+    this.room.set({ figure: lead, todos: cell?.todos ?? [] });
+    this.room.view.tint = !cell ? 0x3d3670 : cell.dark ? 0x6c66a8 : 0xffffff;
+
+    const waits = cell?.status === 'needs-you';
+    this.view.eventMode = cell ? 'static' : 'none';
+    this.view.cursor = cell ? 'pointer' : 'default';
+    this.alarm.clear();
+    if (waits) this.alarm.rect(inner.x, inner.y, inner.w, inner.h).fill(0xffa000);
+    this.alarm.visible = waits;
+    this.glow.clear().rect(inner.x, inner.y, inner.w, inner.h).fill({ color: waits ? 0xffb020 : 0xffffff, alpha: waits ? 0.14 : 0.07 });
+    this.glow.alpha = 0;
+
+    this.fit(this.title, cell?.title ?? 'Empty', width - 22);
+    this.fit(this.detail, cell?.detail ?? '', width - 10);
+    this.title.position.set(Math.round(width / 2) + (cell ? 6 : 0), y + h + 9);
+    this.detail.position.set(Math.round(width / 2), y + h + 24);
+    this.title.alpha = !cell || cell.dark ? 0.5 : 1;
+    this.detail.alpha = cell?.dark ? 0.6 : 1;
+    if (cell) this.frame.rect(Math.round(width / 2 - this.title.width / 2) - 4, y + h + 13, 6, 6).fill(color(cell.tint, 0.65, cell.dark ? 0.35 : 0.65));
+
+    this.marks.removeChildren().forEach((child) => child.destroy({ children: true }));
+    this.badge = undefined;
+    if (!cell) return;
+    const badge = cell.dark ? undefined : BADGE[cell.status];
+    if (badge) {
+      const art = new Graphics();
+      chip(art, -12, -12, 24, 24, EDGE, WALL.frame);
+      chip(art, -10, -10, 20, 20, 2, badge.fill);
+      icon(art, badge.icon, 0, 0, 2, badge.ink);
+      this.badge = art;
+      this.badgeY = inner.y + 14;
+      art.position.set(inner.x + inner.w - 14, this.badgeY);
+      this.marks.addChild(art);
+    }
+    const extra = cell.count !== undefined ? `×${cell.count}` : cell.figures.length > 1 ? `+${cell.figures.length - 1}` : undefined;
+    if (extra) this.marks.addChild(this.pill(extra, inner.x + 4, inner.y + 4, 0x6b4bb8));
+    if (cell.team) {
+      const team = this.pill(`team ${cell.team}`, 0, inner.y + inner.h - 21, 0x8a5a12);
+      team.x = inner.x + inner.w - team.width - 4;
+      this.marks.addChild(team);
+    }
   }
 
   private fit(text: Text, words: string, width: number): void {
@@ -147,89 +179,38 @@ class CellView {
     while (text.width > width && end > 0);
   }
 
-  private draw(cell: Cell): void {
-    const h = cell.tint;
-    const s = cell.dark ? 0.05 : 0.3;
-    const l = cell.dark ? 0.2 : 0.62;
-    if (cell.kind !== 'desk') this.art.addChild(this.card(cell, color(h, s, l)));
-
-    this.rigs = cell.figures.map((figure) => {
-      const rig = paintedRig(figure.type, cell.kind === 'desk');
-      rig.pose(figure.pose);
-      return rig;
-    });
-    const placed = this.rigs.map((rig, i) => {
-      const spot = cell.kind === 'desk' ? { x: 0, y: this.floor + 30 } : { x: (i - (cell.figures.length - 1) / 2) * 27, y: CARD.y + CARD.height + 8 };
-      rig.view.position.set(spot.x, spot.y);
-      rig.view.scale.set((cell.kind === 'desk' ? 172 : 58) / PAINTED_HEIGHT);
-      if (cell.dark) rig.view.alpha = 0.45;
-      return rig.view;
-    });
-    this.art.addChild(...placed.sort((a, b) => a.y - b.y));
-
-    const { fill, mark } = STATUS[cell.status];
-    this.badge = new Container();
-    const square = new Graphics();
-    if (cell.status === 'needs-you') square.roundRect(-15, -15, 30, 30, 10).fill({ color: fill, alpha: 0.3 });
-    square.roundRect(-11, -11, 22, 22, 7).fill(fill).stroke({ color: DARK, width: 2 });
-    this.badge.addChild(square);
-    if (cell.status === 'needs-you') this.badge.addChild(hand());
-    else if (cell.status === 'idle') this.badge.addChild(new Graphics().circle(0, 0, 5.5).fill(0xffffff).circle(3, -2.5, 4.5).fill(fill));
-    else {
-      const sign = new Text({ text: mark, style: { fontFamily: FONT, fontSize: cell.status === 'working' ? 9 : 13, fontWeight: '700', fill: 0xffffff } });
-      sign.anchor.set(0.5);
-      this.badge.addChild(sign);
-    }
-    this.badge.position.set(48, -52);
-    if (!cell.dark) this.art.addChild(this.badge);
-
-    if (cell.count !== undefined) this.art.addChild(this.pill(`×${cell.count}`, -48, -52, 0x6b4bb8));
-    if (cell.team) this.art.addChild(this.pill(`team ${cell.team}`, 30, 40, 0x8a5a12));
-  }
-
-  /** A small window into the painted room, framed in the project's colour. */
-  private card(cell: Cell, frame: number): Container {
-    const box = new Container();
-    const room = new Sprite(texture('room'));
-    room.scale.set(Math.max(CARD.width / room.texture.width, CARD.height / room.texture.height));
-    room.position.set(CARD.x, CARD.y);
-    const mask = new Graphics().roundRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).fill(0xffffff);
-    room.mask = mask;
-    box.addChild(room, mask, new Graphics().roundRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).stroke({ color: frame, width: 3 }));
-    if (cell.dark) {
-      room.alpha = 0.35;
-      box.addChild(new Graphics().roundRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).fill({ color: 0x0b0a14, alpha: 0.55 }));
-    }
-    return box;
-  }
-
   private pill(words: string, x: number, y: number, fill: number): Container {
     const box = new Container();
-    const text = new Text({ text: words, style: { fontFamily: FONT, fontSize: 11, fontWeight: '700', fill: 0xffffff } });
-    text.anchor.set(0.5);
-    box.addChild(new Graphics().roundRect(-text.width / 2 - 6, -9, text.width + 12, 18, 9).fill(fill).stroke({ color: DARK, width: 2 }), text);
+    const text = label(11, 0xffffff, '700');
+    text.text = words;
+    text.position.set(5, 1);
+    const back = new Graphics();
+    chip(back, 0, 0, Math.round(text.width) + 10, 17, 2, fill);
+    box.addChild(back, text);
     box.position.set(x, y);
     return box;
   }
 
-  /** Roughly where the character's chest is, in scene coordinates. */
+  /** Where bubbles start and tokens land, in scene coordinates. */
   middle(): { x: number; y: number; top: number } {
-    return { x: this.view.x + this.size.width / 2, y: this.view.y + this.size.height * 0.42, top: this.view.y + this.size.height * 0.06 };
+    return { x: this.view.x + this.person.x, y: this.view.y + this.person.y, top: this.view.y + this.person.top };
   }
 
   move(time: number): void {
-    for (const [i, rig] of this.rigs.entries()) rig.move(time === 0 ? 0 : time + i * 0.7);
-    if (this.badge) this.badge.y = -52 - (this.cell?.status === 'needs-you' ? Math.abs(Math.sin(time * 4)) * 6 : 0);
+    this.room.move(time);
+    if (this.alarm.visible) this.alarm.alpha = time === 0 || Math.floor(time * 2) % 2 === 0 ? 0.2 : 0.05;
+    if (this.badge) this.badge.y = this.badgeY + (this.cell?.status === 'needs-you' && Math.floor(time * 4) % 2 === 1 ? -3 : 0);
   }
 }
 
 export class Scene {
   private readonly cells = new Map<string, CellView>();
-  private readonly room = new Sprite();
+  private readonly wall = new Graphics();
+  private readonly windows = new Container();
   private readonly air = new Container();
   private flights: Flight[] = [];
   private nextStart = 0;
-  /** Space on the right covered by the side panel. The room moves its desks out from under it. */
+  /** Space on the right covered by the side panel. The windows move out from under it. */
   private inset = 0;
   private grid: Grid | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -240,28 +221,20 @@ export class Scene {
     private readonly host: HTMLElement,
     private readonly onOpen: (cell: Cell) => void,
   ) {
-    this.room.texture = texture('room');
-    app.stage.addChild(this.room);
-    app.stage.addChild(this.air);
-    app.stage.sortableChildren = true;
-    this.room.zIndex = -1;
-    this.air.zIndex = 2;
+    app.stage.addChild(this.wall, this.windows, this.air);
     new ResizeObserver(() => this.redraw()).observe(host);
   }
 
   static async create(host: HTMLElement, onOpen: (cell: Cell) => void): Promise<Scene> {
     const app = new Application();
     await loadArt();
-    await app.init({ backgroundAlpha: 0, antialias: true, resolution: devicePixelRatio, autoDensity: true, autoStart: false, sharedTicker: false });
+    await app.init({ backgroundAlpha: 0, antialias: false, resolution: devicePixelRatio, autoDensity: true, autoStart: false, sharedTicker: false });
     host.append(app.canvas);
     return new Scene(app, host, onOpen);
   }
 
   show(grid: Grid): void {
-    if (grid.id !== this.grid?.id) {
-      for (const view of this.cells.values()) view.view.destroy({ children: true });
-      this.cells.clear();
-    }
+    if (grid.id !== this.grid?.id) this.clear();
     this.grid = grid;
     this.redraw();
   }
@@ -277,29 +250,35 @@ export class Scene {
     const grid = this.grid;
     if (!grid) return;
     const spot = (key: string) => this.cells.get(key)?.middle();
-    const width = this.host.clientWidth / grid.columns;
+    const width = (this.host.clientWidth - this.inset) / grid.columns;
     for (const pass of passes.slice(-3)) {
       const from = spot(pass.from);
       const to = spot(pass.to);
       if (!from || !to) continue;
       const token = new Container();
-      const icon = new Text({ text: PASS_ICON[pass.kind], style: { fontSize: 22 } });
-      icon.anchor.set(0.5);
-      token.addChild(new Graphics().circle(0, 0, 17).fill({ color: 0xffffff, alpha: 0.95 }).stroke({ color: DARK, width: 2 }), icon);
+      const card = new Graphics();
+      chip(card, -15, -14, 30, 28, EDGE, WALL.frame);
+      chip(card, -13, -12, 26, 24, 2, 0xfff4dc);
+      icon(card, PASS_ICON[pass.kind], 0, 0, 2, 0x3a2450);
+      token.addChild(card);
       const bubble = new Container();
-      const words = new Text({
-        text: pass.text ?? { task: 'New task', report: 'Done, here you go', file: 'Passing a file', message: 'Message' }[pass.kind],
-        style: { fontFamily: FONT, fontSize: 12, fontWeight: '600', fill: DARK, wordWrap: true, wordWrapWidth: Math.max(110, width - 30) },
-      });
+      const words = label(12, 0x1d1030);
+      words.style.wordWrap = true;
+      words.style.wordWrapWidth = Math.max(110, width - 30);
+      words.text = pass.text ?? { task: 'New task', report: 'Done, here you go', file: 'Passing a file', message: 'Message' }[pass.kind];
       words.anchor.set(0.5, 1);
-      const w = words.width + 18;
-      const h = words.height + 12;
-      bubble.addChild(
-        new Graphics().roundRect(-w / 2, -h - 6, w, h, 10).fill(0xfffaf0).poly([-7, -7, 7, -7, 0, 2]).fill(0xfffaf0).stroke({ color: DARK, width: 1.5, alpha: 0.3 }),
-        words,
-      );
+      const w = Math.round(words.width) + 18;
+      const h = Math.round(words.height) + 12;
+      const back = new Graphics();
+      chip(back, -w / 2 - 2, -h - 8, w + 4, h + 4, EDGE, WALL.frame);
+      chip(back, -w / 2, -h - 6, w, h, 2, 0xfff4dc);
+      back.rect(-6, -6, 12, 3).rect(-3, -3, 6, 3).fill(0xfff4dc);
+      bubble.addChild(back, words);
       words.y = -12;
-      bubble.position.set(Math.min(Math.max(from.x, w / 2 + 4), this.host.clientWidth - w / 2 - 4), Math.max(from.top, h + 10));
+      const right = this.host.clientWidth - this.inset;
+      bubble.position.set(Math.round(Math.min(Math.max(from.x, w / 2 + 4), right - w / 2 - 4)), Math.round(Math.max(from.top, h + 12)));
+      bubble.alpha = 0;
+      token.visible = false;
       this.air.addChild(token, bubble);
       const start = Math.max(performance.now() / 1000, this.nextStart);
       this.nextStart = start + GAP;
@@ -317,18 +296,14 @@ export class Scene {
         flight.bubble.destroy({ children: true });
         return false;
       }
-      const pop = Math.min(1, Math.max(0, age) * 5);
       flight.bubble.alpha = age < 0 ? 0 : Math.min(1, (SPEECH + 0.4 - age) * 3);
-      flight.bubble.scale.set(0.6 + 0.4 * pop);
       const t = Math.min(1, Math.max(0, age / FLIGHT));
       const ease = t * t * (3 - 2 * t);
-      flight.token.visible = age >= 0 && age < FLIGHT + 0.4;
+      flight.token.visible = age >= 0 && age < FLIGHT + 0.2;
       flight.token.position.set(
-        flight.from.x + (flight.to.x - flight.from.x) * ease,
-        flight.from.y + (flight.to.y - flight.from.y) * ease - Math.sin(Math.PI * t) * 60,
+        Math.round((flight.from.x + (flight.to.x - flight.from.x) * ease) / EDGE) * EDGE,
+        Math.round((flight.from.y + (flight.to.y - flight.from.y) * ease - Math.sin(Math.PI * t) * 60) / EDGE) * EDGE,
       );
-      flight.token.scale.set(t >= 1 ? Math.max(0, 1 - (age - FLIGHT) * 2.5) : 1);
-      flight.token.rotation = Math.sin(Math.PI * t) * 0.3;
       return true;
     });
   }
@@ -343,6 +318,11 @@ export class Scene {
     this.nextStart = 0;
   }
 
+  private clear(): void {
+    for (const view of this.cells.values()) view.view.destroy({ children: true });
+    this.cells.clear();
+  }
+
   private redraw(): void {
     const { grid } = this;
     const { clientWidth, clientHeight } = this.host;
@@ -350,41 +330,33 @@ export class Scene {
     if (this.app.renderer.width !== clientWidth * devicePixelRatio || this.app.renderer.height !== clientHeight * devicePixelRatio) {
       this.app.renderer.resize(clientWidth, clientHeight);
     }
-    this.room.visible = grid.cells.some((cell) => cell?.kind === 'desk');
-    const cover = Math.max(clientWidth / this.room.texture.width, clientHeight / this.room.texture.height);
-    this.room.scale.set(cover);
-    this.room.position.set((clientWidth - this.room.texture.width * cover) / 2, clientHeight - this.room.texture.height * cover);
-    const inRoom = this.room.visible;
-    const width = clientWidth / grid.columns;
-    const height = clientHeight / grid.rows;
-    const present = new Set(grid.cells.map((cell) => cell?.key));
+    this.wall.clear().rect(0, 0, clientWidth, clientHeight).fill(WALL.base);
+    // Brick courses, so the space around the windows reads as a building.
+    for (let y = 0; y < clientHeight; y += 12) {
+      this.wall.rect(0, y, clientWidth, 1);
+      for (let x = (y / 12) % 2 === 0 ? 0 : 18; x < clientWidth; x += 36) this.wall.rect(x, y, 1, 12);
+    }
+    this.wall.fill(WALL.line);
+
+    const width = Math.floor((clientWidth - this.inset) / grid.columns);
+    const height = Math.floor(clientHeight / grid.rows);
+    const places = Array.from({ length: grid.columns * grid.rows }, (_, i) => ({ cell: grid.cells[i], key: grid.cells[i]?.key ?? `empty ${i}`, i }));
+    const present = new Set(places.map((place) => place.key));
     for (const [key, view] of this.cells) {
       if (present.has(key)) continue;
       view.view.destroy({ children: true });
       this.cells.delete(key);
     }
-    grid.cells.forEach((cell, i) => {
-      if (!cell) return;
-      let view = this.cells.get(cell.key);
+    for (const { cell, key, i } of places) {
+      let view = this.cells.get(key);
       if (!view) {
         view = new CellView(this.onOpen);
-        this.cells.set(cell.key, view);
-        this.app.stage.addChild(view.view);
+        this.cells.set(key, view);
+        this.windows.addChild(view.view);
       }
-      if (inRoom) {
-        const [x, y] = ROOM_SPOTS[i % ROOM_SPOTS.length]!;
-        const free = clientWidth - this.inset;
-        const w = Math.min(free * 0.3, clientHeight * 0.5) * (0.4 + 0.6 * y);
-        const h = w * 0.95;
-        view.view.position.set(x * free - w / 2, y * clientHeight - h);
-        view.view.zIndex = y;
-        view.update(cell, w, h);
-      } else {
-        view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
-        view.view.zIndex = 0;
-        view.update(cell, width, height);
-      }
-    });
+      view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
+      view.update(cell, width, height);
+    }
     if (this.timer === undefined) this.frame();
   }
 
@@ -394,9 +366,6 @@ export class Scene {
     for (const view of this.cells.values()) view.move(time);
     this.fly(performance.now() / 1000);
     this.app.render();
-    const moving = this.grid?.cells.some((cell) => cell && !cell.dark && cell.figures.length > 0);
-    const busy = this.grid?.cells.some((cell) => cell && cell.status !== 'idle' && cell.status !== 'finished');
-    if (this.flights.length > 0) this.timer = setTimeout(() => this.frame(), FRAME);
-    else if (moving && !this.still.matches) this.timer = setTimeout(() => this.frame(), busy ? FRAME : FRAME * 4);
+    if (this.flights.length > 0 || !this.still.matches) this.timer = setTimeout(() => this.frame(), FRAME);
   }
 }

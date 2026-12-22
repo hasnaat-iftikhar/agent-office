@@ -1,4 +1,4 @@
-import type { HookSignal, MetaSignal, Place, ProjectRef, RosterSignal, Signal } from './signals';
+import type { HookSignal, MetaSignal, Place, ProjectRef, RosterSignal, Signal, Todo } from './signals';
 
 export type Status = 'needs-you' | 'failed' | 'working' | 'finished' | 'idle';
 export type Activity = 'thinking' | 'tool' | 'searching';
@@ -16,7 +16,7 @@ export const TIMING = {
   rosterLag: 2_000,
 } as const;
 
-export const CAPACITY = { building: 6, office: 4, room: 8 } as const;
+export const CAPACITY = { building: 6, office: 6, room: 6 } as const;
 
 export interface Agent {
   id: string;
@@ -31,6 +31,7 @@ export interface Agent {
   activity: Activity;
   tool?: string;
   runningTools: Map<string, string>;
+  todos: Todo[];
   waitingFor?: string;
   waitingSince?: number;
   leftAt?: number;
@@ -124,7 +125,7 @@ export function apply(world: World, signal: Signal): void {
 }
 
 function newAgent(id: string, type: string): Agent {
-  return { id, type, spawnConfirmed: false, status: 'idle', activity: 'thinking', runningTools: new Map() };
+  return { id, type, spawnConfirmed: false, status: 'idle', activity: 'thinking', runningTools: new Map(), todos: [] };
 }
 
 function ensureProject(world: World, ref: ProjectRef): Project {
@@ -231,6 +232,8 @@ function applyHook(world: World, s: HookSignal): void {
       if (s.toolUseId) agent.runningTools.delete(s.toolUseId);
       if (s.spawnedAgentId && s.toolUseId) link(session, s.spawnedAgentId, s.toolUseId);
       if (s.file && s.event === 'PostToolUse') passFile(world, session, agent.id, s);
+      if (s.todos) agent.todos = s.todos;
+      if (s.task) changeTask(session, agent, s.task);
       // A parallel tool finishing must not lower a hand raised for another one.
       const stillWaiting = agent.status === 'needs-you' && agent.tool !== undefined && agent.tool !== s.tool;
       if (!stillWaiting) work(agent);
@@ -283,6 +286,15 @@ function applyHook(world: World, s: HookSignal): void {
       rest(agent, 'failed');
       break;
   }
+}
+
+/** A team shares one task list, so a change can land on an item another agent created. */
+function changeTask(session: Session, agent: Agent, { id, text, status }: NonNullable<HookSignal['task']>): void {
+  const owner = [...session.agents.values()].find((each) => each.todos.some((todo) => todo.id === id)) ?? agent;
+  const todo = owner.todos.find((each) => each.id === id);
+  if (status === 'deleted') owner.todos = owner.todos.filter((each) => each !== todo);
+  else if (todo) Object.assign(todo, text ? { text } : {}, status ? { status } : {});
+  else if (text) owner.todos.push({ id, text, status: status ?? 'pending' });
 }
 
 /** Agents do not hand files to each other. Reading what another one wrote is the closest real thing. */

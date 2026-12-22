@@ -31,6 +31,16 @@ export function demo(offset = 0): Simulation {
     login.hook(at + 20, 'SubagentStart', child);
     sim.signals.push({ kind: 'meta', at: at + 50, sessionId: login.id, agentId: child.agentId, toolUseId });
   };
+  const todo = (at: number, task: { id: string; text?: string; status?: 'in_progress' | 'completed' }) =>
+    login.hook(offset + at, 'PostToolUse', { tool: task.text ? 'TaskCreate' : 'TaskUpdate', toolUseId: `todo-${at}`, task });
+  todo(100, { id: '1', text: 'Reproduce the login bug' });
+  todo(120, { id: '2', text: 'Find where sessions expire' });
+  todo(140, { id: '3', text: 'Write the fix' });
+  todo(160, { id: '4', text: 'Review and test it' });
+  todo(2_500, { id: '1', status: 'completed' });
+  todo(3_000, { id: '2', status: 'in_progress' });
+  todo(16_000, { id: '2', status: 'completed' });
+  todo(16_100, { id: '3', status: 'in_progress' });
   login.hook(offset + 2_600, 'PostToolUse', { tool: 'Edit', toolUseId: 'd0', file: 'src/auth/session.ts' });
   start(offset + 5_000, {}, reviewer, 'Review the fix');
   login.hook(offset + 7_000, 'PostToolUse', { ...reviewer, tool: 'Read', toolUseId: 'd5', file: 'src/auth/session.ts' });

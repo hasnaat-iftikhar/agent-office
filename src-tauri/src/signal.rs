@@ -40,6 +40,12 @@ pub struct Hook {
     pub file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<Message>,
+    /// The whole to-do list, from a finished TodoWrite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub todos: Option<Vec<Todo>>,
+    /// One change to the task list, from a finished TaskCreate or TaskUpdate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskChange>,
     /// First line of what a subagent reported back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
@@ -50,6 +56,49 @@ pub struct Message {
     pub to: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Todo {
+    pub text: String,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TaskChange {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+fn todos(input: &Value) -> Option<Vec<Todo>> {
+    let items = input.get("todos")?.as_array()?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| {
+                Some(Todo {
+                    text: first_line(&text(item, "content")?)?,
+                    status: text(item, "status")?,
+                })
+            })
+            .collect(),
+    )
+}
+
+fn task_change(tool: &str, input: &Value, response: Option<&Value>) -> Option<TaskChange> {
+    let id = match tool {
+        "TaskCreate" => text(response?.get("task")?, "id")?,
+        "TaskUpdate" => text(input, "taskId")?,
+        _ => return None,
+    };
+    Some(TaskChange {
+        id,
+        text: text(input, "subject").and_then(|words| first_line(&words)),
+        status: text(input, "status"),
+    })
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -150,6 +199,13 @@ impl Hook {
                         .and_then(|words| first_line(&words)),
                 })
             });
+        let done = input.filter(|_| event == "PostToolUse");
+        let list = done
+            .filter(|_| tool.as_deref() == Some("TodoWrite"))
+            .and_then(todos);
+        let task = done.and_then(|input| {
+            task_change(tool.as_deref()?, input, payload.get("tool_response"))
+        });
         let result = text(payload, "last_assistant_message")
             .filter(|_| event == "SubagentStop")
             .and_then(|words| first_line(&words));
@@ -169,6 +225,8 @@ impl Hook {
             notification: text(payload, "notification_type"),
             file,
             message,
+            todos: list,
+            task,
             result,
             tool,
             event,

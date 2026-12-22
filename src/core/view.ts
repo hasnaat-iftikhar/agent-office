@@ -1,4 +1,5 @@
 import { seat, type Seating } from './seats';
+import type { Todo } from './signals';
 import { CAPACITY, MAIN, TIMING, mainAgent, type Activity, type Agent, type Moment, type Session, type Status, type World } from './world';
 
 const PRIORITY: readonly Status[] = ['needs-you', 'failed', 'working', 'finished', 'idle'];
@@ -28,6 +29,8 @@ export interface SessionView {
   dim: boolean;
   /** The main agent first, then the ones most worth seeing. */
   agents: { type: string; status: Status; activity: Activity }[];
+  /** The main agent's to-do list. */
+  todos: Todo[];
 }
 
 export interface DeskView {
@@ -37,6 +40,8 @@ export interface DeskView {
   activity: Activity;
   tool?: string;
   members: DeskMember[];
+  /** Every member's to-do list, in one. The words are empty when names are private. */
+  todos: Todo[];
 }
 
 export interface DeskMember {
@@ -105,6 +110,8 @@ export function sessionTitle(world: World, session: Session): string {
   return session.place.branch && !world.privateNames ? `${session.place.branch}, ${time}` : `Started ${time}`;
 }
 
+const visibleTodos = (world: World, todos: Todo[]): Todo[] => (world.privateNames ? todos.map((todo) => ({ ...todo, text: '' })) : todos);
+
 const toSessionView = (world: World, session: Session): SessionView => {
   const status = sessionStatus(session);
   return {
@@ -116,6 +123,7 @@ const toSessionView = (world: World, session: Session): SessionView => {
     agents: [...session.agents.values()]
       .sort((a, b) => Number(b.id === MAIN) - Number(a.id === MAIN) || PRIORITY.indexOf(a.status) - PRIORITY.indexOf(b.status))
       .map(({ type, status: each, activity }) => ({ type, status: each, activity })),
+    todos: visibleTodos(world, mainAgent(session).todos),
   };
 };
 
@@ -178,6 +186,7 @@ export function room(world: World, sessionId: string, ownerId: string = MAIN): S
       activity: main.activity,
       ...(main.tool ? { tool: main.tool } : {}),
       members: [{ id: MAIN, status: main.status, team: 0 }],
+      todos: visibleTodos(world, main.todos),
     });
   }
   return seat(world, `room:${sessionId}:${ownerId}`, desks, CAPACITY.room, (desk) => desk.key);
@@ -201,6 +210,7 @@ function toDesk(world: World, session: Session, type: string, agents: Agent[]): 
     activity: lead.activity,
     ...(lead.tool ? { tool: lead.tool } : {}),
     members,
+    todos: visibleTodos(world, agents.flatMap((agent) => agent.todos)),
   };
 }
 

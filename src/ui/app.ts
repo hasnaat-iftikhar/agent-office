@@ -1,19 +1,19 @@
 import type { Shell, UiSettings } from '../shell';
-import type { Signal } from '../core/signals';
-import { building, moments, office, projectTint, room, strip, waiting, type SessionView, type WaitingView } from '../core/view';
+import type { Signal, Todo } from '../core/signals';
+import { building, moments, office, projectTint, room, strip, waiting, type DeskView, type SessionView, type WaitingView } from '../core/view';
 import { advance, apply, createWorld, MAIN, markSeen, type Activity, type Status, type World } from '../core/world';
 import { demo } from '../sim/scenarios';
 import { el } from './dom';
-import type { Pose } from './rig';
+import type { Pose } from './pose';
 import { Scene, type Cell, type Grid } from './scene';
 
 type Place =
   | { level: 'building' }
   | { level: 'office'; project: string }
-  /** `path` starts with the main agent and ends with the owner of the open room. */
-  | { level: 'room'; project: string; session: string; path: string[] };
+  /** `path` starts with the main agent and ends with the owner of the open room. `desk` is the window stepped into. */
+  | { level: 'room'; project: string; session: string; path: string[]; desk?: string };
 
-type Panel = { kind: 'waiting'; key: string } | { kind: 'list'; title: string; items: () => ListItem[] } | { kind: 'setup'; copied: boolean; step: Step };
+type Panel = { kind: 'desk' } | { kind: 'list'; title: string; items: () => ListItem[] } | { kind: 'setup'; copied: boolean; step: Step };
 /** First launch walks through these in order. `done` shows for a moment after the first real event. */
 type Step = 'welcome' | 'connect' | 'waiting' | 'done';
 
@@ -61,6 +61,7 @@ export class App {
   private panel: Panel | undefined;
   private readonly notified = new Set<string>();
   private drawn = '';
+  private readonly titles = new Map<string, string>();
   private demoSignals: Signal[] = [];
   private queued = false;
 
@@ -195,7 +196,7 @@ export class App {
 
   private go(place: Place): void {
     this.place = place;
-    this.panel = undefined;
+    this.panel = place.level === 'room' && place.desk ? { kind: 'desk' } : undefined;
     this.follow = false;
     if (place.level === 'room') markSeen(this.world, place.session);
     this.render();
@@ -203,9 +204,9 @@ export class App {
 
   private jump(view: WaitingView): void {
     if (this.settings.mode === 'strip') this.setMode('office');
-    this.go({ level: 'room', project: view.projectKey, session: view.sessionId, path: view.path });
-    this.panel = { kind: 'waiting', key: waitingKey(view) };
-    this.render();
+    const agent = this.world.sessions.get(view.sessionId)?.agents.get(view.agentId);
+    const desk = view.agentId === MAIN ? MAIN : agent?.type;
+    this.go({ level: 'room', project: view.projectKey, session: view.sessionId, path: view.path, ...(desk ? { desk } : {}) });
   }
 
   private openCell(cell: Cell): void {
@@ -215,31 +216,18 @@ export class App {
     else this.openDesk(place, cell.key);
   }
 
+  /** Steps into one window. */
   private openDesk(place: Extract<Place, { level: 'room' }>, key: string): void {
-    const find = () => {
-      const { seated, overflow } = room(this.world, place.session, place.path.at(-1));
-      return [...seated, ...overflow].find((desk) => desk?.key === key);
-    };
-    const desk = find();
-    if (!desk) return;
-    const enter = (id: string) => this.go({ ...place, path: [...place.path, id] });
-    const direct = waiting(this.world).find((view) => view.sessionId === place.session && desk.members.some((m) => m.id === view.agentId));
-    const teams = desk.members.filter((member) => member.team > 0);
-    if (direct) this.panel = { kind: 'waiting', key: waitingKey(direct) };
-    else if (desk.members.length === 1 && teams[0]) return enter(teams[0].id);
-    else {
-      this.panel = {
-        kind: 'list',
-        title: desk.type,
-        items: () =>
-          (find()?.members ?? []).map((member) => ({
-            status: member.status,
-            label: member.description ?? MARKS[member.status][1],
-            ...(member.team > 0 ? { detail: `team of ${member.team}`, open: () => enter(member.id) } : {}),
-          })),
-      };
-    }
-    this.render();
+    if (!this.desk(place, key)) return;
+    if (place.desk === key) {
+      this.panel = { kind: 'desk' };
+      this.render();
+    } else this.go({ ...place, desk: key });
+  }
+
+  private desk(place: Extract<Place, { level: 'room' }>, key: string): DeskView | undefined {
+    const { seated, overflow } = room(this.world, place.session, place.path.at(-1));
+    return [...seated, ...overflow].find((desk) => desk?.key === key);
   }
 
   private togglePrivate(): void {
@@ -270,25 +258,23 @@ export class App {
       if (!session) this.place = { level: 'office', project: place.project };
       else {
         const missing = place.path.findIndex((id) => !session.agents.has(id));
-        if (missing > 0) this.place = { ...place, path: place.path.slice(0, missing) };
+        if (missing > 0) this.place = { level: 'room', project: place.project, session: place.session, path: place.path.slice(0, missing) };
+        else if (place.desk && !this.desk(place, place.desk)) this.place = { level: 'room', project: place.project, session: place.session, path: place.path };
       }
+      if (this.panel?.kind === 'desk' && !(this.place.level === 'room' && this.place.desk)) this.panel = undefined;
     }
     if (this.place.level === 'office') {
       const project = this.world.projects.get(this.place.project);
       if (!project || project.hidden) this.place = { level: 'building' };
     }
     if (this.follow && this.world !== this.real && this.panel?.kind === 'setup') {
-      // The welcome screen sits over the busiest room of the demo, like the first picture of the product.
+      // The welcome screen sits over the busiest room of the demo.
       const busiest = [...this.world.sessions.values()].sort((a, b) => b.agents.size - a.agents.size)[0];
       if (busiest) this.place = { level: 'room', project: busiest.projectKey, session: busiest.id, path: [MAIN] };
     } else if (this.follow) {
       const { seated, overflow } = building(this.world);
       const lit = [...seated, ...overflow].filter((each) => each && !each.dark);
       this.place = lit.length === 1 ? { level: 'office', project: lit[0]!.key } : { level: 'building' };
-    }
-    if (this.panel?.kind === 'waiting') {
-      const { key } = this.panel;
-      if (!waiting(this.world).some((view) => waitingKey(view) === key)) this.panel = undefined;
     }
   }
 
@@ -346,13 +332,13 @@ export class App {
 
     const waits = waiting(this.world);
     const items = this.panel?.kind === 'list' ? this.panel.items() : [];
-    const current = this.panel?.kind === 'waiting' ? waits.find((view) => waitingKey(view) === (this.panel as { key: string }).key) : undefined;
+    const desk = this.panel?.kind === 'desk' && this.place.level === 'room' && this.place.desk ? this.desk(this.place, this.place.desk) : undefined;
     const project = this.place.level === 'office' ? this.place.project : undefined;
     const isEmpty = grid.cells.every((cell) => !cell);
     if (
       !this.changed([
         grid.id, crumbs.map(([label]) => label), overflow, waits.map(waitingKey), this.panel, items, isEmpty, this.settings,
-        current && ago(this.world.now - current.since),
+        desk && [desk, this.recent(desk), waits.filter((view) => desk.members.some((member) => member.id === view.agentId)).map((view) => ago(this.world.now - view.since))],
       ])
     )
       return;
@@ -382,7 +368,7 @@ export class App {
     this.footer.hidden = project === undefined && !extra;
     this.footer.replaceChildren(...(footer as Node[]));
 
-    this.renderPanel(items, current);
+    this.renderPanel(items, desk);
   }
 
   private overflowItems(): ListItem[] {
@@ -404,7 +390,7 @@ export class App {
     this.render();
   }
 
-  private renderPanel(items: ListItem[], current: WaitingView | undefined): void {
+  private renderPanel(items: ListItem[], desk: DeskView | undefined): void {
     const { panel } = this;
     const close = el('button', { onClick: () => { this.panel = undefined; this.render(); } }, 'Close');
     this.panelView.hidden = !panel;
@@ -414,42 +400,72 @@ export class App {
         el('ul', {}, ...items.map((item) => el('li', {}, el('button', item.open ? { onClick: item.open } : {}, icon(item.status), item.label, item.detail ? el('small', {}, item.detail) : undefined)))),
         el('div', { class: 'row' }, close),
       );
-    } else if (panel?.kind === 'waiting' && current) {
-      const agent = this.world.sessions.get(current.sessionId)?.agents.get(current.agentId);
-      const fact = (label: string, value: string | undefined) => value && el('div', { class: 'fact' }, el('small', {}, label), el('span', {}, value));
-      const history = this.recent(current.sessionId, current.agentId);
-      this.panelView.replaceChildren(
-        el('h2', {}, el('i', { class: 'hand' }), `${current.agent} needs you`),
-        ...([
-          fact('Asking for', agent?.tool ? `${current.reason} to use ${agent.tool}` : current.reason),
-          fact('Waiting', ago(this.world.now - current.since)),
-          fact('Working on', this.world.privateNames ? undefined : agent?.description),
-          fact('Conversation', `${current.session} · ${current.project}`),
-        ].filter((each) => each) as Node[]),
-        ...(history.length > 0 ? [el('h3', {}, 'Recently'), el('ul', { class: 'history' }, ...history.map((line) => el('li', {}, line)))] : []),
-        el('p', { class: 'tip' }, 'Answer in the Claude Code window. Agent Office only shows the request.'),
-        el('div', { class: 'row' }, close),
-      );
+    } else if (panel?.kind === 'desk' && desk) {
+      this.panelView.replaceChildren(...this.deskDetails(desk), el('div', { class: 'row' }, close));
     } else if (panel?.kind === 'setup') {
       this.panelView.replaceChildren(...this.onboarding(panel));
     }
     this.panelView.classList.toggle('onboard', panel?.kind === 'setup');
-    this.panelView.classList.toggle('side', panel?.kind === 'waiting' || panel?.kind === 'list');
-    const side = (panel?.kind === 'waiting' || panel?.kind === 'list') && this.host.clientWidth >= 560;
+    this.panelView.classList.toggle('side', panel?.kind === 'desk' || panel?.kind === 'list');
+    const side = (panel?.kind === 'desk' || panel?.kind === 'list') && this.host.clientWidth >= 560;
     this.scene.setInset(side ? Math.min(270, this.host.clientWidth - 20) + 10 : 0);
   }
 
-  /** The last few handoffs to or from one agent, newest first, as short lines. */
-  private recent(sessionId: string, agentId: string): string[] {
-    const session = this.world.sessions.get(sessionId);
+  /** Everything known about the agents at one window. */
+  private deskDetails(desk: DeskView): Node[] {
+    const place = this.place as Extract<Place, { level: 'room' }>;
+    const session = this.world.sessions.get(place.session)!;
+    const waits = waiting(this.world).filter((view) => view.sessionId === place.session && desk.members.some((member) => member.id === view.agentId));
+    const current = waits[0];
+    const fact = (label: string, value: string | undefined) => value && el('div', { class: 'fact' }, el('small', {}, label), el('span', {}, value));
+    const asking = current && session.agents.get(current.agentId)?.tool;
+    const doing = desk.status === 'working' ? (desk.tool === 'Agent' ? 'Waiting on their team' : desk.tool ? `Using ${desk.tool}` : 'Thinking') : capital(MARKS[desk.status][1]);
+    const only = desk.members.length === 1 ? desk.members[0]! : undefined;
+    const team = (member: DeskView['members'][number]) => () => this.go({ level: 'room', project: place.project, session: place.session, path: [...place.path, member.id] });
+    const history = this.recent(desk);
+    return [
+      current ? el('h2', {}, el('i', { class: 'hand' }), `${current.agent} needs you`) : el('h2', {}, icon(desk.status), desk.type),
+      ...([
+        current ? fact('Asking for', asking ? `${current.reason} to use ${asking}` : current.reason) : fact('Right now', doing),
+        current && fact('Waiting', ago(this.world.now - current.since)),
+        fact('Working on', only?.description),
+      ].filter((each) => each) as Node[]),
+      ...(only
+        ? only.team > 0 ? [el('button', { class: 'primary', onClick: team(only) }, `Open their team (${only.team})`)] : []
+        : [
+            el('h3', {}, `${desk.members.length} at this desk`),
+            el('ul', {}, ...desk.members.map((member) => el('li', {}, el('button', member.team > 0 ? { onClick: team(member) } : {}, icon(member.status), member.description ?? MARKS[member.status][1], member.team > 0 ? el('small', {}, `team of ${member.team}`) : undefined)))),
+          ]),
+      ...this.todoList(desk.todos),
+      ...(history.length > 0 ? [el('h3', {}, 'Recently'), el('ul', { class: 'history' }, ...history.map((line) => el('li', {}, line)))] : []),
+      ...([fact('Conversation', [this.titles.get(place.session), this.world.projects.get(place.project)?.ref.name].filter(Boolean).join(' · '))].filter((each) => each) as Node[]),
+      ...(current ? [el('p', { class: 'tip' }, 'Answer in the Claude Code window. Agent Office only shows the request.')] : []),
+    ];
+  }
+
+  private todoList(todos: Todo[]): Node[] {
+    if (todos.length === 0) return [];
+    const done = todos.filter((todo) => todo.status === 'completed').length;
+    return [
+      el('h3', {}, `To-do list, ${done} of ${todos.length} done`),
+      el('ul', { class: 'todos' }, ...todos.map((todo, i) => el('li', { class: todo.status }, el('i'), todo.text || `Item ${i + 1}`))),
+    ];
+  }
+
+  /** The last few handoffs to or from the agents at one desk, newest first, as short lines. */
+  private recent(desk: DeskView): string[] {
+    const { place } = this;
+    if (place.level !== 'room') return [];
+    const session = this.world.sessions.get(place.session);
     const name = (id: string) => (id === MAIN ? 'Main agent' : (session?.agents.get(id)?.type ?? 'an agent'));
     const said = (text: string | undefined) => (text ? `: ${text}` : '');
-    return moments(this.world, sessionId)
-      .filter((moment) => moment.from === agentId || moment.to === agentId)
+    const here = new Set(desk.members.map((member) => member.id));
+    return moments(this.world, place.session)
+      .filter((moment) => here.has(moment.from) || here.has(moment.to))
       .slice(-4)
       .reverse()
       .map((moment) => {
-        const mine = moment.from === agentId;
+        const mine = here.has(moment.from);
         const other = name(mine ? moment.to : moment.from);
         switch (moment.kind) {
           case 'task':
@@ -479,7 +495,7 @@ export class App {
       case 'welcome':
         return [
           el('h1', {}, 'Welcome to Agent Office'),
-          el('p', {}, 'Your Claude Code agents, working in a little office. Every conversation gets a room, every helper it starts gets a desk, and you can watch them hand over tasks, pass files and talk.'),
+          el('p', {}, 'Your Claude Code agents, at work in a little pixel building. Every agent gets a lit window with a desk, a to-do board and a sleeping cat. Click a window to step inside.'),
           dots,
           el('div', { class: 'row' }, later, el('button', { class: 'primary', onClick: () => to('connect') }, 'Connect Claude Code')),
         ];
@@ -491,7 +507,7 @@ export class App {
             el('li', {}, 'Add them to ', el('code', {}, '~/.claude/settings.json'), ', next to any hooks you already have.'),
             el('li', {}, 'Start or continue a Claude Code conversation.'),
           ),
-          el('p', { class: 'small' }, 'Claude Code sends events to this app on your computer only. Prompts, commands and code are never sent.'),
+          el('p', { class: 'small' }, 'Claude Code sends events to this app on your computer only. It keeps task names, to-do items and file names, and throws away prompts, commands and code.'),
           dots,
           el('div', { class: 'row' }, el('button', { onClick: () => to('welcome') }, 'Back'), el('button', { class: 'primary', onClick: () => void copy() }, 'Copy hooks')),
         ];
@@ -533,9 +549,9 @@ export class App {
       const { seated, overflow } = building(world);
       const cells = seated.map((view): Cell | undefined =>
         view && {
-          key: view.key, kind: 'office', title: view.label, status: view.status, dark: view.dark, tint: view.tint,
+          key: view.key, title: view.label, status: view.status, dark: view.dark, tint: view.tint, todos: [],
           detail: view.dark ? 'lights off' : `${view.sessions.length} ${view.sessions.length === 1 ? 'conversation' : 'conversations'}`,
-          figures: view.sessions.slice(0, 4).map((session) => ({ type: MAIN, pose: sessionPose(session) })),
+          figures: view.sessions.map((session) => ({ type: MAIN, pose: sessionPose(session) })),
         });
       return { grid: { id: 'building', columns: 3, rows: 2, cells }, crumbs, ...more('more', overflow.map((view) => view.status)) };
     }
@@ -546,29 +562,37 @@ export class App {
     if (place.level === 'office') {
       const cells = seated.map((view): Cell | undefined =>
         view && {
-          key: view.id, kind: 'area', title: view.title, detail: view.detail, status: view.status, dark: view.dim, tint: projectTint(world, place.project),
-          figures: view.agents.slice(0, 4).map((agent) => ({ type: agent.type, pose: pose(agent) })),
+          key: view.id, title: view.title, detail: view.detail, status: view.status, dark: view.dim, tint: projectTint(world, place.project),
+          figures: view.agents.map((agent) => ({ type: agent.type, pose: pose(agent) })),
+          todos: view.todos.map((todo) => todo.status),
         });
-      return { grid: { id: place.project, columns: 2, rows: 2, cells }, crumbs, ...more('conversations', overflow.map((view) => view.status)) };
+      return { grid: { id: place.project, columns: 3, rows: 2, cells }, crumbs, ...more('conversations', overflow.map((view) => view.status)) };
     }
 
     const session = world.sessions.get(place.session)!;
     const title = [...seated, ...overflow].find((view) => view?.id === place.session)?.title ?? '';
+    this.titles.set(place.session, title);
     place.path.forEach((id, i) => {
-      crumbs.push([i === 0 ? title : (session.agents.get(id)?.type ?? ''), () => this.go({ ...place, path: place.path.slice(0, i + 1) })]);
+      crumbs.push([i === 0 ? title : (session.agents.get(id)?.type ?? ''), () => this.go({ level: 'room', project: place.project, session: place.session, path: place.path.slice(0, i + 1) })]);
     });
-    const desks = room(world, place.session, place.path.at(-1));
-    const cells = desks.seated.map((desk): Cell | undefined => {
-      if (!desk) return undefined;
+    const toCell = (desk: DeskView): Cell => {
       const team = desk.members.reduce((sum, member) => sum + member.team, 0);
       return {
-        key: desk.key, kind: 'desk', title: desk.type, status: desk.status, dark: false, tint: projectTint(world, place.project),
+        key: desk.key, title: desk.type, status: desk.status, dark: false, tint: projectTint(world, place.project),
         detail: desk.status === 'working' ? (desk.tool === 'Agent' ? 'waiting on team' : (desk.tool ?? 'thinking')) : MARKS[desk.status][1],
         figures: [{ type: desk.key === MAIN ? MAIN : desk.type, pose: pose(desk) }],
+        todos: desk.todos.map((todo) => todo.status),
         ...(desk.members.length > 1 ? { count: desk.members.length } : {}),
         ...(team > 0 ? { team } : {}),
       };
-    });
-    return { grid: { id: `${place.session}/${place.path.join('/')}`, columns: 4, rows: 2, cells }, crumbs, ...more('agents', desks.overflow.map((desk) => desk.status)) };
+    };
+    const inside = place.desk ? this.desk(place, place.desk) : undefined;
+    if (inside) {
+      crumbs.push([inside.type, () => this.go(place)]);
+      return { grid: { id: `${place.session}/${place.path.join('/')}/${inside.key}`, columns: 1, rows: 1, cells: [toCell(inside)] }, crumbs };
+    }
+    const desks = room(world, place.session, place.path.at(-1));
+    const cells = desks.seated.map((desk) => desk && toCell(desk));
+    return { grid: { id: `${place.session}/${place.path.join('/')}`, columns: 3, rows: 2, cells }, crumbs, ...more('agents', desks.overflow.map((desk) => desk.status)) };
   }
 }

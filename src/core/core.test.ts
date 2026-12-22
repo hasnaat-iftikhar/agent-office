@@ -198,7 +198,7 @@ describe('staying tidy', () => {
       });
       const shown = new Set([...world.sessions.values()].filter((s) => s.shown).map((s) => s.projectKey));
       expect(seated.filter((o) => o && !o.dark).length + overflow.filter((o) => !o.dark).length).toBe(shown.size);
-      for (const session of world.sessions.values()) expect(room(world, session.id).seated.length).toBe(8);
+      for (const session of world.sessions.values()) expect(room(world, session.id).seated.length).toBe(6);
     });
     expect(last.size).toBeGreaterThanOrEqual(6);
   });
