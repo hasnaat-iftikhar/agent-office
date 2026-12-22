@@ -46,7 +46,6 @@ export interface Grid {
   /** Changes when the user moves to another place, so nothing carries over. */
   id: string;
   columns: number;
-  rows: number;
   cells: (Cell | undefined)[];
   /** One room, filling the view, whose objects can be clicked. */
   inside?: boolean;
@@ -68,7 +67,12 @@ const BADGE: Partial<Record<Status, { fill: number; ink: number; icon: Icon }>> 
 
 const WALL = { base: 0x1c1d21, line: 0x141518, frame: 0x08090b, trim: 0x4a4d55, ledge: 0x80838c, ledgeLight: 0xc3c6cd };
 const PLATE = 40;
+/** Wall around a room, across and down. */
+const MARGIN = { x: 14, y: 10 };
+/** This many rows always fit. More rows scroll. */
+const ROWS = 2;
 const EDGE = 3;
+const BRICK = 12;
 const FRAME = 1000 / 20;
 
 const label = (size: number, fill: number) => new Text({ style: { fontFamily: PIXEL_FONT, fontSize: size, fill } });
@@ -89,6 +93,7 @@ class CellView {
   private cell: Cell | undefined;
   private inside = false;
   private badgeY = 0;
+  height = 0;
   /** Where the person sits, in scene coordinates relative to this view. */
   private person = { x: 0, y: 0, top: 0 };
 
@@ -106,12 +111,13 @@ class CellView {
   update(cell: Cell | undefined, width: number, height: number, grid: Grid): void {
     this.cell = cell;
     this.inside = grid.inside === true;
+    this.height = height;
     const look = JSON.stringify([cell, width, height, grid.hints]);
     if (look === this.drawn) return;
     this.drawn = look;
 
     // Every room keeps its whole picture. Space left over goes to the wall around it.
-    const w = Math.round(Math.min(width - 14, ((height - PLATE - 10) * ROOM.width) / ROOM.height));
+    const w = Math.round(Math.min(width - MARGIN.x, ((height - PLATE - MARGIN.y) * ROOM.width) / ROOM.height));
     const h = Math.round((w * ROOM.height) / ROOM.width);
     const x = Math.round((width - w) / 2);
     const y = Math.round((height - PLATE - h) / 2);
@@ -245,23 +251,37 @@ export class Scene {
   private readonly air = new Container();
   /** An unseen button over each window, so the keyboard and screen readers can use the canvas. */
   private readonly keys = el('div', { class: 'keys' });
-  /** The window last focused in each place, by grid. */
+  /** As tall as all the rows. The canvas stays in view while this scrolls, and draws what should be there. */
+  private readonly sheet = el('div', { class: 'sheet' });
+  /** The window last focused or clicked in each place, by grid. */
   private readonly focused = new Map<string, string>();
+  /** How far each place was scrolled, by grid. */
+  private readonly scrolled = new Map<string, number>();
   private flights: Flight[] = [];
   private nextStart = 0;
   /** Space on the right covered by the card. The windows move out from under it. */
   private inset = 0;
   private grid: Grid | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly clicks: Clicks;
   private readonly still = matchMedia('(prefers-reduced-motion: reduce)');
 
   private constructor(
     private readonly app: Application,
     private readonly host: HTMLElement,
-    private readonly clicks: Clicks,
+    clicks: Clicks,
   ) {
+    this.clicks = {
+      ...clicks,
+      window: (cell) => {
+        if (this.grid) this.focused.set(this.grid.id, cell.key);
+        clicks.window(cell);
+      },
+    };
     app.stage.addChild(this.wall, this.windows, this.air);
-    host.append(this.keys);
+    this.sheet.append(app.canvas, this.keys);
+    host.append(this.sheet);
+    host.addEventListener('scroll', () => this.scroll());
     new ResizeObserver(() => this.redraw()).observe(host);
   }
 
@@ -269,18 +289,31 @@ export class Scene {
     const app = new Application();
     await loadArt();
     await app.init({ backgroundAlpha: 0, antialias: false, resolution: devicePixelRatio, autoDensity: true, autoStart: false, sharedTicker: false });
-    host.append(app.canvas);
     return new Scene(app, host, clicks);
   }
 
   show(grid: Grid): void {
-    if (grid.id !== this.grid?.id) {
+    const moved = grid.id !== this.grid?.id;
+    const top = this.scrolled.get(grid.id) ?? 0;
+    if (moved) {
       this.clear();
       this.land();
       this.keys.replaceChildren();
     }
     this.grid = grid;
     this.redraw();
+    if (moved) this.host.scrollTop = top;
+  }
+
+  /** Slides everything drawn to where the page is scrolled, and skips the rooms out of view. */
+  private scroll(): void {
+    if (!this.grid) return;
+    const { scrollTop, clientHeight } = this.host;
+    this.scrolled.set(this.grid.id, scrollTop);
+    this.windows.y = this.air.y = -scrollTop;
+    this.wall.y = -(scrollTop % (2 * BRICK));
+    for (const { view, height } of this.cells.values()) view.visible = view.y < scrollTop + clientHeight && view.y + height > scrollTop;
+    this.app.render();
   }
 
   /** Moves the keyboard focus by columns and rows, past empty windows. Without a focused window it goes to the last one used here. */
@@ -304,7 +337,7 @@ export class Scene {
   }
 
   private placeKeys(grid: Grid, width: number, height: number): void {
-    const count = grid.inside ? 0 : grid.columns * grid.rows;
+    const count = grid.inside ? 0 : this.places(grid);
     while (this.keys.children.length > count) this.keys.lastElementChild!.remove();
     for (let i = 0; i < count; i += 1) {
       const cell = grid.cells[i];
@@ -406,25 +439,35 @@ export class Scene {
     this.cells.clear();
   }
 
+  /** Whole rows, so the last one has no gap. */
+  private places(grid: Grid): number {
+    return grid.inside ? 1 : Math.max(ROWS, Math.ceil(grid.cells.length / grid.columns)) * grid.columns;
+  }
+
   private redraw(): void {
     const { grid } = this;
+    if (!grid) return;
+    const rows = this.places(grid) / grid.columns;
+    this.host.classList.toggle('long', rows > ROWS);
     const { clientWidth, clientHeight } = this.host;
-    if (!grid || clientWidth === 0 || clientHeight === 0) return;
+    if (clientWidth === 0 || clientHeight === 0) return;
     if (this.app.renderer.width !== clientWidth * devicePixelRatio || this.app.renderer.height !== clientHeight * devicePixelRatio) {
       this.app.renderer.resize(clientWidth, clientHeight);
     }
-    this.wall.clear().rect(0, 0, clientWidth, clientHeight).fill(WALL.base);
-    // Brick courses, so the space around the windows reads as a building.
-    for (let y = 0; y < clientHeight; y += 12) {
+    this.wall.clear().rect(0, 0, clientWidth, clientHeight + 2 * BRICK).fill(WALL.base);
+    // Brick courses, so the space around the windows reads as a building. Two extra ones cover scrolling.
+    for (let y = 0; y < clientHeight + 2 * BRICK; y += BRICK) {
       this.wall.rect(0, y, clientWidth, 1);
-      for (let x = (y / 12) % 2 === 0 ? 0 : 18; x < clientWidth; x += 36) this.wall.rect(x, y, 1, 12);
+      for (let x = (y / BRICK) % 2 === 0 ? 0 : 18; x < clientWidth; x += 36) this.wall.rect(x, y, 1, BRICK);
     }
     this.wall.fill(WALL.line);
 
     const width = Math.floor((clientWidth - this.inset) / grid.columns);
-    const height = Math.floor(clientHeight / grid.rows);
+    // Rows sit under each other from the top, no taller than a whole room needs.
+    const height = grid.inside ? clientHeight : Math.min(Math.floor(clientHeight / ROWS), Math.ceil(((width - MARGIN.x) * ROOM.height) / ROOM.width) + PLATE + MARGIN.y);
+    this.sheet.style.height = `${Math.max(clientHeight, rows * height)}px`;
     this.placeKeys(grid, width, height);
-    const places = Array.from({ length: grid.columns * grid.rows }, (_, i) => ({ cell: grid.cells[i], key: grid.cells[i]?.key ?? `empty ${i}`, i }));
+    const places = Array.from({ length: this.places(grid) }, (_, i) => ({ cell: grid.cells[i], key: grid.cells[i]?.key ?? `empty ${i}`, i }));
     const present = new Set(places.map((place) => place.key));
     for (const [key, view] of this.cells) {
       if (present.has(key)) continue;
@@ -441,13 +484,14 @@ export class Scene {
       view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
       view.update(cell, width, height, grid);
     }
+    this.scroll();
     if (this.timer === undefined) this.frame();
   }
 
   private frame(): void {
     this.timer = undefined;
     const time = this.still.matches ? 0 : performance.now() / 1000;
-    for (const view of this.cells.values()) view.move(time);
+    for (const view of this.cells.values()) if (view.view.visible) view.move(time);
     this.fly(performance.now() / 1000);
     this.app.render();
     if (this.flights.length > 0 || !this.still.matches) this.timer = setTimeout(() => this.frame(), FRAME);

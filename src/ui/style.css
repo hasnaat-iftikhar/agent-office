@@ -56,15 +56,21 @@ header { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 
 .connect { background: #3d63c9; font-weight: 400; box-shadow: inset 0 -3px 0 rgb(0 0 0 / 0.3); }
 .connect:hover { background: #4a72da; }
 .minimize { width: 24px; font-size: 15px; line-height: 1; color: var(--quiet); }
-.scene { position: relative; flex: 1; min-height: 0; background: #1c1d21; }
-.scene canvas { display: block; }
+.scene { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #1c1d21; }
+.scene.long { overflow-y: scroll; }
+.scene::-webkit-scrollbar { width: 10px; }
+.scene::-webkit-scrollbar-track { background: var(--edge); }
+.scene::-webkit-scrollbar-thumb { background: var(--line); border: 2px solid var(--edge); }
+.scene::-webkit-scrollbar-thumb:hover { background: #80838c; }
+.sheet { position: relative; }
+.scene canvas { display: block; position: sticky; top: 0; }
+.keys { position: absolute; inset: 0; pointer-events: none; }
 .keys button { position: absolute; pointer-events: none; }
 .keys button:focus { outline: 3px solid #8fc7ff; outline-offset: -4px; }
 /* Not fully opaque: Chromium then skips a strip of the flipped canvas at the wrong end. */
 .empty { position: absolute; inset: auto 0 0; padding: 8px 12px; text-align: center; color: var(--text); background: rgb(40 42 48 / 0.96); pointer-events: none; }
 footer { display: flex; flex: none; align-items: center; gap: 4px; height: 38px; padding: 0 8px; border-top: 3px solid var(--edge); background: var(--raised); }
 footer > * { margin: 4px 0; }
-footer .space { flex: 1; }
 .office:has(> .onboard) footer { visibility: hidden; }
 footer button:disabled { opacity: 0.45; pointer-events: auto; cursor: default; }
 
