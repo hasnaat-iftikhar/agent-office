@@ -8,6 +8,7 @@ import { deskCard, TABS, toolLabel, type Tab } from './card';
 import { el } from './dom';
 import { toolIcon, type RoomObject } from './pixel';
 import type { Pose } from './pose';
+import { applyScale } from './scale';
 import { Scene, type Cell, type Grid } from './scene';
 
 type Place =
@@ -121,6 +122,9 @@ export class App {
   }
 
   async start(script?: Signal[]): Promise<void> {
+    applyScale();
+    // Before anything is awaited: the window gets its saved size while the app loads.
+    addEventListener('resize', applyScale);
     this.root.append(this.stripView, this.officeView);
     this.host.append(this.empty);
     this.scene = await Scene.create(this.host, {

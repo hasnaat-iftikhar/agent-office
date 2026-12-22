@@ -5,6 +5,7 @@ import type { Status } from '../core/world';
 import { chip, icon, loadArt, PIXEL_FONT, Room, ROOM, type Hotspot, type Icon, type Look, type RoomObject } from './pixel';
 import { el } from './dom';
 import { color } from './pose';
+import { scale } from './scale';
 
 /** One lit window: an office, a conversation or an agent's desk. The scene draws all levels from this. */
 export interface Cell extends Omit<Look, 'empty'> {
@@ -261,6 +262,8 @@ export class Scene {
   private nextStart = 0;
   /** Space on the right covered by the card. The windows move out from under it. */
   private inset = 0;
+  /** The size and resolution the canvas has now. */
+  private canvas = '';
   private grid: Grid | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly clicks: Clicks;
@@ -288,7 +291,7 @@ export class Scene {
   static async create(host: HTMLElement, clicks: Clicks): Promise<Scene> {
     const app = new Application();
     await loadArt();
-    await app.init({ backgroundAlpha: 0, antialias: false, resolution: devicePixelRatio, autoDensity: true, autoStart: false, sharedTicker: false });
+    await app.init({ backgroundAlpha: 0, antialias: false, resolution: devicePixelRatio, autoStart: false, sharedTicker: false });
     return new Scene(app, host, clicks);
   }
 
@@ -302,17 +305,18 @@ export class Scene {
     }
     this.grid = grid;
     this.redraw();
-    if (moved) this.host.scrollTop = top;
+    if (moved) this.host.scrollTop = top * scale();
   }
 
   /** Slides everything drawn to where the page is scrolled, and skips the rooms out of view. */
   private scroll(): void {
     if (!this.grid) return;
-    const { scrollTop, clientHeight } = this.host;
+    const { height } = this.size();
+    const scrollTop = this.host.scrollTop / scale();
     this.scrolled.set(this.grid.id, scrollTop);
     this.windows.y = this.air.y = -scrollTop;
     this.wall.y = -(scrollTop % (2 * BRICK));
-    for (const { view, height } of this.cells.values()) view.visible = view.y < scrollTop + clientHeight && view.y + height > scrollTop;
+    for (const cell of this.cells.values()) cell.view.visible = cell.view.y < scrollTop + height && cell.view.y + cell.height > scrollTop;
     this.app.render();
   }
 
@@ -346,7 +350,8 @@ export class Scene {
       button.ariaLabel = cell ? `${cell.title}, ${cell.detail}` : 'Empty';
       button.onclick = cell ? () => this.clicks.window(cell) : null;
       button.onfocus = cell ? () => this.focused.set(grid.id, cell.key) : null;
-      Object.assign(button.style, { left: `${(i % grid.columns) * width}px`, top: `${Math.floor(i / grid.columns) * height}px`, width: `${width}px`, height: `${height}px` });
+      const css = (length: number) => `${length * scale()}px`;
+      Object.assign(button.style, { left: css((i % grid.columns) * width), top: css(Math.floor(i / grid.columns) * height), width: css(width), height: css(height) });
     }
   }
 
@@ -361,7 +366,8 @@ export class Scene {
     const grid = this.grid;
     if (!grid) return;
     const spot = (key: string) => this.cells.get(key)?.middle();
-    const width = (this.host.clientWidth - this.inset) / grid.columns;
+    const view = this.size();
+    const width = (view.width - this.inset) / grid.columns;
     for (const pass of passes.slice(-3)) {
       const from = spot(pass.from);
       const to = spot(pass.to);
@@ -386,7 +392,7 @@ export class Scene {
       back.rect(-6, -6, 12, 3).rect(-3, -3, 6, 3).fill(0xf4f2ec);
       bubble.addChild(back, words);
       words.y = -11;
-      const right = this.host.clientWidth - this.inset;
+      const right = view.width - this.inset;
       bubble.position.set(Math.round(Math.min(Math.max(from.x, w / 2 + 4), right - w / 2 - 4)), Math.round(Math.max(from.top, h + 12)));
       bubble.alpha = 0;
       token.visible = false;
@@ -439,6 +445,11 @@ export class Scene {
     this.cells.clear();
   }
 
+  /** The room there is to draw in, before scaling. */
+  private size(): { width: number; height: number } {
+    return { width: this.host.clientWidth / scale(), height: this.host.clientHeight / scale() };
+  }
+
   /** Whole rows, so the last one has no gap. */
   private places(grid: Grid): number {
     return grid.inside ? 1 : Math.max(ROWS, Math.ceil(grid.cells.length / grid.columns)) * grid.columns;
@@ -449,40 +460,44 @@ export class Scene {
     if (!grid) return;
     const rows = this.places(grid) / grid.columns;
     this.host.classList.toggle('long', rows > ROWS);
-    const { clientWidth, clientHeight } = this.host;
-    if (clientWidth === 0 || clientHeight === 0) return;
-    if (this.app.renderer.width !== clientWidth * devicePixelRatio || this.app.renderer.height !== clientHeight * devicePixelRatio) {
-      this.app.renderer.resize(clientWidth, clientHeight);
+    const view = this.size();
+    if (view.width === 0 || view.height === 0) return;
+    const resolution = devicePixelRatio * scale();
+    const canvas = `${view.width} ${view.height} ${resolution}`;
+    if (canvas !== this.canvas) {
+      this.canvas = canvas;
+      this.app.renderer.resize(view.width, view.height, resolution);
+      Object.assign(this.app.canvas.style, { width: `${this.host.clientWidth}px`, height: `${this.host.clientHeight}px` });
     }
-    this.wall.clear().rect(0, 0, clientWidth, clientHeight + 2 * BRICK).fill(WALL.base);
+    this.wall.clear().rect(0, 0, view.width, view.height + 2 * BRICK).fill(WALL.base);
     // Brick courses, so the space around the windows reads as a building. Two extra ones cover scrolling.
-    for (let y = 0; y < clientHeight + 2 * BRICK; y += BRICK) {
-      this.wall.rect(0, y, clientWidth, 1);
-      for (let x = (y / BRICK) % 2 === 0 ? 0 : 18; x < clientWidth; x += 36) this.wall.rect(x, y, 1, BRICK);
+    for (let y = 0; y < view.height + 2 * BRICK; y += BRICK) {
+      this.wall.rect(0, y, view.width, 1);
+      for (let x = (y / BRICK) % 2 === 0 ? 0 : 18; x < view.width; x += 36) this.wall.rect(x, y, 1, BRICK);
     }
     this.wall.fill(WALL.line);
 
-    const width = Math.floor((clientWidth - this.inset) / grid.columns);
+    const width = Math.floor((view.width - this.inset) / grid.columns);
     // Rows sit under each other from the top, no taller than a whole room needs.
-    const height = grid.inside ? clientHeight : Math.min(Math.floor(clientHeight / ROWS), Math.ceil(((width - MARGIN.x) * ROOM.height) / ROOM.width) + PLATE + MARGIN.y);
-    this.sheet.style.height = `${Math.max(clientHeight, rows * height)}px`;
+    const height = grid.inside ? view.height : Math.min(Math.floor(view.height / ROWS), Math.ceil(((width - MARGIN.x) * ROOM.height) / ROOM.width) + PLATE + MARGIN.y);
+    this.sheet.style.height = `${Math.max(view.height, rows * height) * scale()}px`;
     this.placeKeys(grid, width, height);
     const places = Array.from({ length: this.places(grid) }, (_, i) => ({ cell: grid.cells[i], key: grid.cells[i]?.key ?? `empty ${i}`, i }));
     const present = new Set(places.map((place) => place.key));
-    for (const [key, view] of this.cells) {
+    for (const [key, room] of this.cells) {
       if (present.has(key)) continue;
-      view.view.destroy({ children: true });
+      room.view.destroy({ children: true });
       this.cells.delete(key);
     }
     for (const { cell, key, i } of places) {
-      let view = this.cells.get(key);
-      if (!view) {
-        view = new CellView(this.clicks);
-        this.cells.set(key, view);
-        this.windows.addChild(view.view);
+      let room = this.cells.get(key);
+      if (!room) {
+        room = new CellView(this.clicks);
+        this.cells.set(key, room);
+        this.windows.addChild(room.view);
       }
-      view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
-      view.update(cell, width, height, grid);
+      room.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
+      room.update(cell, width, height, grid);
     }
     this.scroll();
     if (this.timer === undefined) this.frame();
