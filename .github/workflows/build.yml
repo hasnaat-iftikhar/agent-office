@@ -96,3 +96,18 @@ jobs:
           name: agent-office-${{ matrix.name }}
           path: ${{ matrix.bundle }}
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: installers
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download ${{ github.run_id }} --dir installers
+      # A draft, so a person checks the installers before anyone can download them.
+      - run: gh release create "$GITHUB_REF_NAME" installers/*/* --draft --generate-notes --title "Agent Office $GITHUB_REF_NAME"
