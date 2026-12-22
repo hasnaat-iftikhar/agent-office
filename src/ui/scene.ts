@@ -106,7 +106,7 @@ class CellView {
     this.view.eventMode = 'static';
     this.view.on('pointertap', () => this.cell && onOpen(this.cell));
     this.view.on('pointerover', () => (this.halo.alpha = 1));
-    this.view.on('pointerout', () => (this.halo.alpha = this.cell?.status === 'needs-you' ? 1 : 0));
+    this.view.on('pointerout', () => (this.halo.alpha = 0));
   }
 
   update(cell: Cell, width: number, height: number): void {
@@ -117,9 +117,8 @@ class CellView {
     this.drawn = look;
 
     const waits = cell.status === 'needs-you';
-    this.halo.clear().roundRect(4, 4, width - 8, height - 8, 12).fill({ color: waits ? 0xffb020 : 0xffffff, alpha: waits ? 0.13 : 0.06 });
-    if (waits) this.halo.roundRect(4, 4, width - 8, height - 8, 12).stroke({ color: 0xffb020, width: 1.5 });
-    this.halo.alpha = waits ? 1 : 0;
+    this.halo.clear().roundRect(4, 4, width - 8, height - 8, 12).fill({ color: waits ? 0xffb020 : 0xffffff, alpha: waits ? 0.14 : 0.07 });
+    this.halo.alpha = 0;
     this.view.cursor = 'pointer';
 
     this.fit(this.title, cell.title, width - 32);
@@ -227,6 +226,8 @@ export class Scene {
   private readonly room = new Sprite();
   private readonly air = new Container();
   private flights: Flight[] = [];
+  /** Space on the right covered by the side panel. The room moves its desks out from under it. */
+  private inset = 0;
   private grid: Grid | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -259,6 +260,12 @@ export class Scene {
       this.cells.clear();
     }
     this.grid = grid;
+    this.redraw();
+  }
+
+  setInset(pixels: number): void {
+    if (pixels === this.inset) return;
+    this.inset = pixels;
     this.redraw();
   }
 
@@ -361,9 +368,10 @@ export class Scene {
       }
       if (inRoom) {
         const [x, y] = ROOM_SPOTS[i % ROOM_SPOTS.length]!;
-        const w = Math.min(clientWidth * 0.3, clientHeight * 0.5) * (0.4 + 0.6 * y);
+        const free = clientWidth - this.inset;
+        const w = Math.min(free * 0.3, clientHeight * 0.5) * (0.4 + 0.6 * y);
         const h = w * 0.95;
-        view.view.position.set(x * clientWidth - w / 2, y * clientHeight - h);
+        view.view.position.set(x * free - w / 2, y * clientHeight - h);
         view.view.zIndex = y;
         view.update(cell, w, h);
       } else {

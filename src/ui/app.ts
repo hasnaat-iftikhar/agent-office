@@ -415,15 +415,53 @@ export class App {
         el('div', { class: 'row' }, close),
       );
     } else if (panel?.kind === 'waiting' && current) {
+      const agent = this.world.sessions.get(current.sessionId)?.agents.get(current.agentId);
+      const fact = (label: string, value: string | undefined) => value && el('div', { class: 'fact' }, el('small', {}, label), el('span', {}, value));
+      const history = this.recent(current.sessionId, current.agentId);
       this.panelView.replaceChildren(
-        el('h2', {}, `${current.agent} needs ${current.reason}`),
-        el('p', {}, `Waiting for ${ago(this.world.now - current.since)}. Answer in the Claude Code window for “${current.session}” in ${current.project}.`),
+        el('h2', {}, el('i', { class: 'hand' }), `${current.agent} needs you`),
+        ...([
+          fact('Asking for', agent?.tool ? `${current.reason} to use ${agent.tool}` : current.reason),
+          fact('Waiting', ago(this.world.now - current.since)),
+          fact('Working on', this.world.privateNames ? undefined : agent?.description),
+          fact('Conversation', `${current.session} · ${current.project}`),
+        ].filter((each) => each) as Node[]),
+        ...(history.length > 0 ? [el('h3', {}, 'Recently'), el('ul', { class: 'history' }, ...history.map((line) => el('li', {}, line)))] : []),
+        el('p', { class: 'tip' }, 'Answer in the Claude Code window. Agent Office only shows the request.'),
         el('div', { class: 'row' }, close),
       );
     } else if (panel?.kind === 'setup') {
       this.panelView.replaceChildren(...this.onboarding(panel));
     }
     this.panelView.classList.toggle('onboard', panel?.kind === 'setup');
+    this.panelView.classList.toggle('side', panel?.kind === 'waiting' || panel?.kind === 'list');
+    const side = (panel?.kind === 'waiting' || panel?.kind === 'list') && this.host.clientWidth >= 560;
+    this.scene.setInset(side ? Math.min(270, this.host.clientWidth - 20) + 10 : 0);
+  }
+
+  /** The last few handoffs to or from one agent, newest first, as short lines. */
+  private recent(sessionId: string, agentId: string): string[] {
+    const session = this.world.sessions.get(sessionId);
+    const name = (id: string) => (id === MAIN ? 'Main agent' : (session?.agents.get(id)?.type ?? 'an agent'));
+    const said = (text: string | undefined) => (text ? `: ${text}` : '');
+    return moments(this.world, sessionId)
+      .filter((moment) => moment.from === agentId || moment.to === agentId)
+      .slice(-4)
+      .reverse()
+      .map((moment) => {
+        const mine = moment.from === agentId;
+        const other = name(mine ? moment.to : moment.from);
+        switch (moment.kind) {
+          case 'task':
+            return mine ? `Gave ${other} a task${said(moment.text)}` : `Got a task from ${other}${said(moment.text)}`;
+          case 'report':
+            return mine ? `Reported back to ${other}${said(moment.text)}` : `${other} reported back${said(moment.text)}`;
+          case 'file':
+            return mine ? `Passed ${moment.text ?? 'a file'} to ${other}` : `Picked up ${moment.text ?? 'a file'} from ${other}`;
+          case 'message':
+            return mine ? `Told ${other}${said(moment.text)}` : `${other} said${said(moment.text)}`;
+        }
+      });
   }
 
   private onboarding(panel: Extract<Panel, { kind: 'setup' }>): Node[] {

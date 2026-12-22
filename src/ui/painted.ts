@@ -19,6 +19,9 @@ interface Character {
 
 const urls = import.meta.glob<string>('./art/*.webp', { eager: true, query: '?url', import: 'default' });
 const CHARACTERS = layout.chars as unknown as Record<string, Character>;
+const SCREEN = layout.screen as [number, number, number, number];
+/** Characters sit to the left of the monitor, so it doesn't hide their face. */
+const SEAT_X = -95;
 const HELPERS = ['coder', 'researcher', 'reviewer', 'tester', 'cap'];
 
 /** Painted art is about 500 units tall from the top of the head to the floor under the desk. */
@@ -66,7 +69,38 @@ export function paintedRig(type: string, withDesk = true): Rig {
   arms.addChild(left, right);
   const desk = withDesk ? sprite('desk', art.desk) : undefined;
   const still = new Sprite();
-  view.addChild(parts, ...(desk ? [desk] : []), arms, still);
+  const person = new Container();
+  person.addChild(parts);
+  const hands = new Container();
+  hands.addChild(arms, still);
+  if (withDesk) person.x = hands.x = SEAT_X;
+
+  const shadow = new Sprite(texture('shadow'));
+  shadow.anchor.set(0.5);
+  shadow.alpha = 0.55;
+  const glow = new Sprite(texture('shadow'));
+  glow.anchor.set(0.5);
+  glow.tint = 0xffb020;
+  glow.blendMode = 'add';
+  glow.visible = false;
+  if (desk) {
+    shadow.width = 500;
+    shadow.height = 70;
+    shadow.y = -6;
+    glow.width = 560;
+    glow.height = 110;
+    glow.y = -6;
+  } else {
+    shadow.width = 190;
+    shadow.height = 34;
+    shadow.y = -232;
+    shadow.x = 20;
+  }
+  const screen = sprite('screen', [art.desk[0] + SCREEN[0], art.desk[1] + SCREEN[1]]);
+  screen.width = SCREEN[2];
+  screen.height = SCREEN[3];
+  screen.visible = false;
+  view.addChild(shadow, glow, person, ...(desk ? [desk, screen] : []), hands);
 
   let current: Pose = 'idle';
   let posed = false;
@@ -85,9 +119,17 @@ export function paintedRig(type: string, withDesk = true): Rig {
       }
       still.visible = posed;
       parts.visible = arms.visible = !posed;
+      const alert = pose === 'needs-you' ? 0xffc23d : pose === 'failed' ? 0xff5a5f : undefined;
+      screen.visible = glow.visible = alert !== undefined;
+      if (alert !== undefined) screen.tint = glow.tint = alert;
     },
     move(time) {
       const slow = Math.sin(time * 1.6);
+      if (screen.visible) {
+        const beat = 0.5 + 0.5 * Math.sin(time * 4);
+        screen.alpha = 0.7 + 0.3 * beat;
+        glow.alpha = 0.25 + 0.3 * beat;
+      }
       if (posed) {
         still.y = (art.poses?.[POSE_INDEX[current]!]?.[1] ?? 0) - (current === 'needs-you' ? Math.abs(Math.sin(time * 4)) * 6 : 1.5 * slow);
         return;
