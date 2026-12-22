@@ -13,7 +13,9 @@ type Place =
   /** `path` starts with the main agent and ends with the owner of the open room. */
   | { level: 'room'; project: string; session: string; path: string[] };
 
-type Panel = { kind: 'waiting'; key: string } | { kind: 'list'; title: string; items: () => ListItem[] } | { kind: 'setup'; copied: boolean };
+type Panel = { kind: 'waiting'; key: string } | { kind: 'list'; title: string; items: () => ListItem[] } | { kind: 'setup'; copied: boolean; step: Step };
+/** First launch walks through these in order. `done` shows for a moment after the first real event. */
+type Step = 'welcome' | 'connect' | 'waiting' | 'done';
 
 interface ListItem {
   status: Status;
@@ -65,11 +67,12 @@ export class App {
   private readonly stripView = el('div', { class: 'strip', drag: true });
   private readonly crumbs = el('nav', { class: 'crumbs', drag: true });
   private readonly tools = el('div');
+  private readonly lights = el('div', { class: 'lights' });
   private readonly host = el('div', { class: 'scene' });
   private readonly empty = el('div', { class: 'empty' });
   private readonly footer = el('footer');
   private readonly panelView = el('section', { class: 'panel' });
-  private readonly officeView = el('main', { class: 'office' }, el('header', { drag: true }, this.crumbs, this.tools), this.host, this.footer, this.panelView);
+  private readonly officeView = el('main', { class: 'office' }, el('header', { drag: true }, this.lights, this.crumbs, this.tools), this.host, this.footer, this.panelView);
   private scene!: Scene;
 
   constructor(
@@ -93,7 +96,7 @@ export class App {
     if (script) this.play(script);
     else if (!this.settings.setupDone) {
       this.play(demo(Date.now() - DEMO_HEAD_START).sorted());
-      this.panel = { kind: 'setup', copied: false };
+      this.panel = { kind: 'setup', copied: false, step: 'welcome' };
       this.settings.mode = 'office';
     }
 
@@ -104,7 +107,7 @@ export class App {
         if (item === 'switch') this.setMode(this.settings.mode === 'strip' ? 'office' : 'strip');
         else if (item === 'private') this.togglePrivate();
         else {
-          this.panel = { kind: 'setup', copied: false };
+          this.panel = { kind: 'setup', copied: false, step: 'connect' };
           this.setMode('office');
         }
       },
@@ -127,8 +130,13 @@ export class App {
       void this.shell.save(this.settings);
       this.demoSignals = [];
       this.world = this.real;
-      this.panel = undefined;
+      this.panel = { kind: 'setup', copied: true, step: 'done' };
       this.follow = true;
+      setTimeout(() => {
+        if (this.panel?.kind !== 'setup' || this.panel.step !== 'done') return;
+        this.panel = undefined;
+        this.render();
+      }, 3_000);
     }
     // Many signals can arrive at once. Draw once for all of them.
     if (this.queued) return;
@@ -269,7 +277,11 @@ export class App {
       const project = this.world.projects.get(this.place.project);
       if (!project || project.hidden) this.place = { level: 'building' };
     }
-    if (this.follow) {
+    if (this.follow && this.world !== this.real && this.panel?.kind === 'setup') {
+      // The welcome screen sits over the busiest room of the demo, like the first picture of the product.
+      const busiest = [...this.world.sessions.values()].sort((a, b) => b.agents.size - a.agents.size)[0];
+      if (busiest) this.place = { level: 'room', project: busiest.projectKey, session: busiest.id, path: [MAIN] };
+    } else if (this.follow) {
       const { seated, overflow } = building(this.world);
       const lit = [...seated, ...overflow].filter((each) => each && !each.dark);
       this.place = lit.length === 1 ? { level: 'office', project: lit[0]!.key } : { level: 'building' };
@@ -348,7 +360,15 @@ export class App {
     this.crumbs.replaceChildren(
       ...crumbs.flatMap(([label, open], i) => [...(i > 0 ? [el('span', {}, '>')] : []), el('button', { title: label, onClick: open }, label)]),
     );
+    this.lights.replaceChildren(
+      el('button', { class: 'light close', title: 'Shrink to the strip', onClick: () => this.setMode('strip') }),
+      el('button', { class: 'light shrink', title: 'Shrink to the strip', onClick: () => this.setMode('strip') }),
+      el('button', { class: 'light home', title: 'Back to the building', onClick: () => this.go({ level: 'building' }) }),
+    );
     this.tools.replaceChildren(
+      ...(!this.settings.setupDone && this.panel?.kind !== 'setup'
+        ? [el('button', { class: 'connect', onClick: () => { this.panel = { kind: 'setup', copied: false, step: 'connect' }; this.render(); } }, 'Connect Claude Code')]
+        : []),
       ...(waits[0] ? [el('button', { class: 'needs', onClick: () => this.jump(waits[0]!) }, `${waits.length} ${waits.length > 1 ? 'need' : 'needs'} you`)] : []),
       el('button', { class: 'minimize', title: 'Shrink to the strip', onClick: () => this.setMode('strip') }, '–'),
     );
@@ -401,16 +421,51 @@ export class App {
         el('div', { class: 'row' }, close),
       );
     } else if (panel?.kind === 'setup') {
-      const copy = async () => {
-        await navigator.clipboard.writeText(await this.shell.snippet());
-        this.panel = { kind: 'setup', copied: true };
-        this.render();
-      };
-      this.panelView.replaceChildren(
-        el('h2', {}, this.settings.setupDone ? 'Hooks' : 'This is a demo. Connect your own agents:'),
-        el('p', {}, panel.copied ? 'Copied. Add it to ~/.claude/settings.json, next to any hooks you already have. This closes when Claude Code sends its first event.' : 'Copy the hooks and add them to ~/.claude/settings.json.'),
-        el('div', { class: 'row' }, close, el('button', { class: 'primary', onClick: () => void copy() }, panel.copied ? 'Copy again' : 'Copy hooks')),
-      );
+      this.panelView.replaceChildren(...this.onboarding(panel));
+    }
+    this.panelView.classList.toggle('onboard', panel?.kind === 'setup');
+  }
+
+  private onboarding(panel: Extract<Panel, { kind: 'setup' }>): Node[] {
+    const to = (step: Step, copied = panel.copied) => {
+      this.panel = { kind: 'setup', copied, step };
+      this.render();
+    };
+    const copy = async () => {
+      await navigator.clipboard.writeText(await this.shell.snippet());
+      to(panel.step === 'connect' ? 'waiting' : panel.step, true);
+    };
+    const later = el('button', { onClick: () => { this.panel = undefined; this.follow = false; this.render(); } }, 'Watch the demo');
+    const dots = el('div', { class: 'steps' }, ...(['welcome', 'connect', 'waiting'] as const).map((step) => el('i', { class: step === panel.step ? 'on' : '' })));
+    switch (panel.step) {
+      case 'welcome':
+        return [
+          el('h1', {}, 'Welcome to Agent Office'),
+          el('p', {}, 'Your Claude Code agents, working in a little office. Every conversation gets a room, every helper it starts gets a desk, and you can watch them hand over tasks, pass files and talk.'),
+          dots,
+          el('div', { class: 'row' }, later, el('button', { class: 'primary', onClick: () => to('connect') }, 'Connect Claude Code')),
+        ];
+      case 'connect':
+        return [
+          el('h1', {}, 'Connect Claude Code'),
+          el('ol', {},
+            el('li', {}, 'Copy the hooks.'),
+            el('li', {}, 'Add them to ', el('code', {}, '~/.claude/settings.json'), ', next to any hooks you already have.'),
+            el('li', {}, 'Start or continue a Claude Code conversation.'),
+          ),
+          el('p', { class: 'small' }, 'Claude Code sends events to this app on your computer only. Prompts, commands and code are never sent.'),
+          dots,
+          el('div', { class: 'row' }, el('button', { onClick: () => to('welcome') }, 'Back'), el('button', { class: 'primary', onClick: () => void copy() }, 'Copy hooks')),
+        ];
+      case 'waiting':
+        return [
+          el('h1', {}, 'Waiting for the first event'),
+          el('p', {}, el('span', { class: 'spinner' }), panel.copied ? 'Hooks copied. Paste them into ~/.claude/settings.json, then start a Claude Code conversation. Your office opens here by itself.' : 'Start a Claude Code conversation. Your office opens here by itself.'),
+          dots,
+          el('div', { class: 'row' }, el('button', { onClick: () => to('connect') }, 'Back'), el('button', { onClick: () => void copy() }, 'Copy again'), later),
+        ];
+      case 'done':
+        return [el('h1', {}, 'Connected'), el('p', {}, 'Claude Code is talking to Agent Office. Here is your office.')];
     }
   }
 

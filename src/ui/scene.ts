@@ -67,6 +67,14 @@ const DARK = 0x191823;
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const FRAME = 1000 / 30;
 
+/**
+ * Where desks stand in the painted room, as fractions of the scene: the main desk front and centre, helpers around it.
+ * `y` is the floor line under the desk. Desks further back are drawn smaller.
+ */
+const ROOM_SPOTS: [x: number, y: number][] = [
+  [0.5, 0.99], [0.2, 0.66], [0.8, 0.66], [0.5, 0.52], [0.1, 0.99], [0.9, 0.99], [0.3, 0.46], [0.7, 0.46],
+];
+
 /** The room card on office and team cells, in art units. Figures stand along its lower edge. */
 const CARD = { x: -56, y: -58, width: 112, height: 84 };
 
@@ -80,7 +88,7 @@ class CellView {
   readonly view = new Container();
   private readonly art = new Container();
   private readonly title = new Text({ style: { fontFamily: FONT, fontSize: 12.5, fontWeight: '600', fill: 0xffffff } });
-  private readonly detail = new Text({ style: { fontFamily: FONT, fontSize: 11, fill: 0xbdb8d0 } });
+  private readonly detail = new Text({ style: { fontFamily: FONT, fontSize: 11, fontWeight: '600', fill: 0xf0ecfa, stroke: { color: DARK, width: 3, join: 'round' } } });
   private readonly tag = new Graphics();
   private readonly halo = new Graphics();
   private rigs: Rig[] = [];
@@ -89,6 +97,7 @@ class CellView {
   private cell: Cell | undefined;
   /** Where the floor under a desk sits, in art units, so desks stand just above the name tag. */
   private floor = 44;
+  private size = { width: 0, height: 0 };
 
   constructor(onOpen: (cell: Cell) => void) {
     this.title.anchor.set(0.5, 0);
@@ -102,6 +111,7 @@ class CellView {
 
   update(cell: Cell, width: number, height: number): void {
     this.cell = cell;
+    this.size = { width, height };
     const look = JSON.stringify([cell, width, height]);
     if (look === this.drawn) return;
     this.drawn = look;
@@ -148,9 +158,9 @@ class CellView {
       return rig;
     });
     const placed = this.rigs.map((rig, i) => {
-      const spot = cell.kind === 'desk' ? { x: 0, y: this.floor } : { x: (i - (cell.figures.length - 1) / 2) * 27, y: CARD.y + CARD.height + 8 };
+      const spot = cell.kind === 'desk' ? { x: 0, y: this.floor + 30 } : { x: (i - (cell.figures.length - 1) / 2) * 27, y: CARD.y + CARD.height + 8 };
       rig.view.position.set(spot.x, spot.y);
-      rig.view.scale.set((cell.kind === 'desk' ? 150 : 58) / PAINTED_HEIGHT);
+      rig.view.scale.set((cell.kind === 'desk' ? 172 : 58) / PAINTED_HEIGHT);
       if (cell.dark) rig.view.alpha = 0.45;
       return rig.view;
     });
@@ -201,6 +211,11 @@ class CellView {
     return box;
   }
 
+  /** Roughly where the character's chest is, in scene coordinates. */
+  middle(): { x: number; y: number } {
+    return { x: this.view.x + this.size.width / 2, y: this.view.y + this.size.height * 0.42 };
+  }
+
   move(time: number): void {
     for (const [i, rig] of this.rigs.entries()) rig.move(time === 0 ? 0 : time + i * 0.7);
     if (this.badge) this.badge.y = -52 - (this.cell?.status === 'needs-you' ? Math.abs(Math.sin(time * 4)) * 6 : 0);
@@ -224,6 +239,9 @@ export class Scene {
     this.room.texture = texture('room');
     app.stage.addChild(this.room);
     app.stage.addChild(this.air);
+    app.stage.sortableChildren = true;
+    this.room.zIndex = -1;
+    this.air.zIndex = 2;
     new ResizeObserver(() => this.redraw()).observe(host);
   }
 
@@ -248,12 +266,9 @@ export class Scene {
   play(passes: Pass[]): void {
     const grid = this.grid;
     if (!grid) return;
+    const spot = (key: string) => this.cells.get(key)?.middle();
     const width = this.host.clientWidth / grid.columns;
     const height = this.host.clientHeight / grid.rows;
-    const spot = (key: string) => {
-      const i = grid.cells.findIndex((cell) => cell?.key === key);
-      return i < 0 ? undefined : { x: ((i % grid.columns) + 0.5) * width, y: Math.floor(i / grid.columns) * height + height * 0.42 };
-    };
     for (const pass of passes.slice(-4)) {
       const from = spot(pass.from);
       const to = spot(pass.to);
@@ -327,6 +342,7 @@ export class Scene {
     const cover = Math.max(clientWidth / this.room.texture.width, clientHeight / this.room.texture.height);
     this.room.scale.set(cover);
     this.room.position.set((clientWidth - this.room.texture.width * cover) / 2, clientHeight - this.room.texture.height * cover);
+    const inRoom = this.room.visible;
     const width = clientWidth / grid.columns;
     const height = clientHeight / grid.rows;
     const present = new Set(grid.cells.map((cell) => cell?.key));
@@ -341,10 +357,20 @@ export class Scene {
       if (!view) {
         view = new CellView(this.onOpen);
         this.cells.set(cell.key, view);
-        this.app.stage.addChildAt(view.view, this.app.stage.getChildIndex(this.air));
+        this.app.stage.addChild(view.view);
       }
-      view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
-      view.update(cell, width, height);
+      if (inRoom) {
+        const [x, y] = ROOM_SPOTS[i % ROOM_SPOTS.length]!;
+        const w = Math.min(clientWidth * 0.3, clientHeight * 0.5) * (0.4 + 0.6 * y);
+        const h = w * 0.95;
+        view.view.position.set(x * clientWidth - w / 2, y * clientHeight - h);
+        view.view.zIndex = y;
+        view.update(cell, w, h);
+      } else {
+        view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
+        view.view.zIndex = 0;
+        view.update(cell, width, height);
+      }
     });
     if (this.timer === undefined) this.frame();
   }
