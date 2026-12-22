@@ -37,7 +37,9 @@ export interface Pass {
 
 const PASS_ICON: Record<Pass['kind'], string> = { task: '📋', report: '📄', file: '📁', message: '💬' };
 const FLIGHT = 1.4;
-const SPEECH = 3.2;
+const SPEECH = 2.8;
+/** Seconds between two passes, so bubbles never sit on top of each other. */
+const GAP = SPEECH + 0.5;
 
 interface Flight {
   start: number;
@@ -226,6 +228,7 @@ export class Scene {
   private readonly room = new Sprite();
   private readonly air = new Container();
   private flights: Flight[] = [];
+  private nextStart = 0;
   /** Space on the right covered by the side panel. The room moves its desks out from under it. */
   private inset = 0;
   private grid: Grid | undefined;
@@ -276,7 +279,7 @@ export class Scene {
     const spot = (key: string) => this.cells.get(key)?.middle();
     const width = this.host.clientWidth / grid.columns;
     const height = this.host.clientHeight / grid.rows;
-    for (const pass of passes.slice(-4)) {
+    for (const pass of passes.slice(-3)) {
       const from = spot(pass.from);
       const to = spot(pass.to);
       if (!from || !to) continue;
@@ -299,7 +302,9 @@ export class Scene {
       words.y = -12;
       bubble.position.set(Math.min(Math.max(from.x, w / 2 + 4), this.host.clientWidth - w / 2 - 4), Math.max(from.y - height * 0.22, h + 10));
       this.air.addChild(token, bubble);
-      this.flights.push({ start: performance.now() / 1000 + this.flights.length * 0.5, token, bubble, from, to });
+      const start = Math.max(performance.now() / 1000, this.nextStart);
+      this.nextStart = start + GAP;
+      this.flights.push({ start, token, bubble, from, to });
     }
     if (this.timer === undefined) this.frame();
   }
@@ -336,6 +341,7 @@ export class Scene {
     this.grid = undefined;
     this.air.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.flights = [];
+    this.nextStart = 0;
   }
 
   private redraw(): void {
