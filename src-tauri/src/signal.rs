@@ -86,6 +86,9 @@ pub struct Plan {
     pub advance: bool,
     /// Counted from 1.
     pub done: Vec<u64>,
+    /// Counted from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
 }
 
 const PLAN_TOOL: &str = "mcp__ccd_turn__update_plan";
@@ -99,6 +102,7 @@ fn plan(input: &Value) -> Plan {
             .and_then(Value::as_array)
             .map(|places| places.iter().filter_map(Value::as_u64).collect())
             .unwrap_or_default(),
+        start: input.get("start").and_then(Value::as_u64),
     }
 }
 

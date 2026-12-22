@@ -66,8 +66,8 @@ export interface HookSignal {
   message?: { to: string; summary?: string };
   /** Set on PostToolUse of TodoWrite: the whole list. */
   todos?: Todo[];
-  /** Set on PostToolUse of the desktop app's plan tool: a new list, a step forward, or items done, counted from 1. */
-  plan?: { items?: Todo[]; advance: boolean; done: number[] };
+  /** Set on PostToolUse of the desktop app's plan tool: a new list, a step forward, or items done or started, counted from 1. */
+  plan?: { items?: Todo[]; advance: boolean; done: number[]; start?: number };
   /** Set on PostToolUse of TaskCreate and TaskUpdate: one change to the task list. */
   task?: { id: string; text?: string; status?: TodoStatus | 'deleted' };
   /** Set on SubagentStop: the first line of the report. */

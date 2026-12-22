@@ -346,7 +346,7 @@ function applyHook(world: World, s: HookSignal): void {
   }
 }
 
-function changePlan(agent: Agent, { items, advance, done }: NonNullable<HookSignal['plan']>): void {
+function changePlan(agent: Agent, { items, advance, done, start }: NonNullable<HookSignal['plan']>): void {
   if (items) agent.todos = items;
   const current = agent.todos.find((todo) => todo.status === 'in_progress');
   if (advance && current) current.status = 'completed';
@@ -356,6 +356,8 @@ function changePlan(agent: Agent, { items, advance, done }: NonNullable<HookSign
   }
   const next = agent.todos.find((todo) => todo.status === 'pending');
   if (advance && next) next.status = 'in_progress';
+  const started = start === undefined ? undefined : agent.todos[start - 1];
+  if (started) started.status = 'in_progress';
 }
 
 /** A team shares one task list, so a change can land on an item another agent created. */

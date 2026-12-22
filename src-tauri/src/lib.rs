@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_window_state::StateFlags;
@@ -201,6 +201,13 @@ pub fn run() {
                 })
                 .build(),
         )
+        // Cmd+W and Alt+F4 would destroy the only window and the state in it.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .manage(Early(Mutex::new(Some(Vec::new()))))
         .invoke_handler(tauri::generate_handler![ready, load_ui, save_ui, snippet, notify, resize, hide])
         .setup(|app| {
