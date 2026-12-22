@@ -213,8 +213,8 @@ class CellView {
   }
 
   /** Roughly where the character's chest is, in scene coordinates. */
-  middle(): { x: number; y: number } {
-    return { x: this.view.x + this.size.width / 2, y: this.view.y + this.size.height * 0.42 };
+  middle(): { x: number; y: number; top: number } {
+    return { x: this.view.x + this.size.width / 2, y: this.view.y + this.size.height * 0.42, top: this.view.y + this.size.height * 0.06 };
   }
 
   move(time: number): void {
@@ -278,7 +278,6 @@ export class Scene {
     if (!grid) return;
     const spot = (key: string) => this.cells.get(key)?.middle();
     const width = this.host.clientWidth / grid.columns;
-    const height = this.host.clientHeight / grid.rows;
     for (const pass of passes.slice(-3)) {
       const from = spot(pass.from);
       const to = spot(pass.to);
@@ -300,7 +299,7 @@ export class Scene {
         words,
       );
       words.y = -12;
-      bubble.position.set(Math.min(Math.max(from.x, w / 2 + 4), this.host.clientWidth - w / 2 - 4), Math.max(from.y - height * 0.22, h + 10));
+      bubble.position.set(Math.min(Math.max(from.x, w / 2 + 4), this.host.clientWidth - w / 2 - 4), Math.max(from.top, h + 10));
       this.air.addChild(token, bubble);
       const start = Math.max(performance.now() / 1000, this.nextStart);
       this.nextStart = start + GAP;
