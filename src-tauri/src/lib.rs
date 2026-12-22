@@ -162,6 +162,11 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     builder
         .on_menu_event(|app, event| match event.id.as_ref() {
             "quit" => app.exit(0),
+            "close" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             "visible" => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = if window.is_visible().unwrap_or(true) {
@@ -180,8 +185,37 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The standard menu closes windows in a way that does nothing for one without a title bar.
+#[cfg(target_os = "macos")]
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    use tauri::menu::Submenu;
+    let main = Submenu::with_items(
+        app,
+        "Agent Office",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[&MenuItem::with_id(app, "close", "Close Window", true, Some("Cmd+W"))?],
+    )?;
+    Menu::with_items(app, &[&main, &window])
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu);
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_window_state::Builder::new().with_state_flags(StateFlags::POSITION).build())

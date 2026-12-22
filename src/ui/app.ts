@@ -480,7 +480,7 @@ export class App {
       ...(waits[0] ? [el('button', { class: 'needs', onClick: () => this.jump(waits[0]!) }, `${waits.length} ${waits.length > 1 ? 'need' : 'needs'} you`)] : []),
       el('button', { class: 'minimize', title: 'Shrink to the strip', onClick: () => this.setMode('strip') }, '–'),
     );
-    this.empty.hidden = !isEmpty;
+    this.empty.hidden = !isEmpty || this.panel !== undefined;
     this.empty.textContent = this.place.level === 'building' ? 'Nobody is in. Start a Claude Code conversation and its office opens here.' : 'Nobody is in this room right now.';
 
     const option = (list: 'pinned' | 'hidden' | 'muted', off: string, on: string) =>
@@ -577,8 +577,8 @@ export class App {
       this.panelView.replaceChildren(...this.onboarding(panel));
     }
     this.panelView.classList.toggle('onboard', panel?.kind === 'setup');
-    this.panelView.classList.toggle('side', panel?.kind === 'card' || panel?.kind === 'list');
-    const side = (panel?.kind === 'card' || panel?.kind === 'list') && this.host.clientWidth >= 560;
+    this.panelView.classList.toggle('side', panel?.kind === 'card');
+    const side = panel?.kind === 'card' && this.host.clientWidth >= 560;
     this.scene.setInset(side ? CARD_WIDTH + 8 : 0);
   }
 
