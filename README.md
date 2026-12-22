@@ -2,7 +2,7 @@
 
 # Agent Office
 
-**See what your Claude Code agents are doing, as a tiny pixel office on your desktop.**
+**A free desktop app that shows your Claude Code agents and subagents at work, in a tiny pixel office.**
 
 [![Latest release](https://img.shields.io/github/v/release/hasnaat-iftikhar/agent-office?label=release&color=3d63c9)](https://github.com/hasnaat-iftikhar/agent-office/releases/latest)
 [![MIT License](https://img.shields.io/badge/license-MIT-30a46c)](LICENSE)
@@ -10,11 +10,13 @@
 
 [Install](#install) · [Connect Claude Code](#connect-claude-code) · [Problems and fixes](#problems-and-fixes) · [Contribute](CONTRIBUTING.md)
 
-![A tour of Agent Office: a building with three projects, a team of agents at work, one agent's to-do list, and an agent raising a hand for permission](docs/images/demo.gif)
+![Agent Office, a Claude Code agent monitor: a building with three projects, a team of agents at work, one agent's to-do list, and an agent raising a hand for permission](docs/images/demo.gif)
 
 </div>
 
-When Claude Code starts helpers, and those helpers start helpers of their own, it's hard to tell who is busy, who is finished and who is waiting for you. Agent Office gives each one a desk.
+## What is Agent Office?
+
+Agent Office is an open-source monitor for [Claude Code](https://code.claude.com/docs) on macOS and Windows. When Claude Code starts subagents, and those start subagents of their own, it's hard to tell who is busy, who is finished and who is waiting for you. Agent Office gives each one a desk, so you can see it at a glance.
 
 - **Every project is an office.** Open one to see its conversations, then its agents.
 - **Everything is real.** An agent looks busy because Claude Code said it's running a tool.
@@ -22,8 +24,6 @@ When Claude Code starts helpers, and those helpers start helpers of their own, i
 - **It stays out of the way.** Shrink it to a small strip that floats above your other windows.
 - **It only watches.** It never approves a permission, sends a prompt or touches your code.
 - **It stays on your computer.** No account, no server and no tracking.
-
-Free and open source, for macOS and Windows.
 
 ## A look inside
 
@@ -239,6 +239,12 @@ Sharing your screen? Turn on **Private names** in the menu bar or tray menu.
 ## Contribute
 
 Bug reports, ideas and pull requests are welcome, and trying it on Windows is the most useful thing you can do right now. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Who made this
+
+I'm [Hasnaat Iftikhar](https://github.com/hasnaat-iftikhar), a software engineer in Lahore, Pakistan. I designed Agent Office and built it with Claude Code. If it saves you time, a star helps other people find it.
+
+**Want something like this built?** I take on freelance work: React and TypeScript frontends, desktop apps, and AI features for SaaS products. See [my work](https://hasnaat.work) or message me on [LinkedIn](https://www.linkedin.com/in/hasnaat-iftikhar).
 
 ## License
 
