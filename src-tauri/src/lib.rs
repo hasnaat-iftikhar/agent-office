@@ -90,6 +90,18 @@ fn resize(window: WebviewWindow, width: f64, height: f64, resizable: bool) -> ta
     Ok(())
 }
 
+/// The tray icon, or opening the app again, brings it back.
+#[tauri::command]
+fn hide(window: WebviewWindow) -> tauri::Result<()> {
+    window.hide()
+}
+
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+    }
+}
+
 /// Test data for the reducer, without titles or task descriptions. On only when AGENT_OFFICE_RECORD names a file.
 fn recorder() -> impl FnMut(&Signal) {
     let mut file = std::env::var_os("AGENT_OFFICE_RECORD").and_then(|path| {
@@ -160,6 +172,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             id => {
+                show(app);
                 let _ = app.emit("menu", id);
             }
         })
@@ -169,24 +182,27 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_window_state::Builder::new().with_state_flags(StateFlags::POSITION).build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _, event| {
                     if event.state() == ShortcutState::Pressed {
-                        let _ = app.emit("menu", "switch");
+                        let hidden = app
+                            .get_webview_window("main")
+                            .is_some_and(|window| !window.is_visible().unwrap_or(true));
+                        if hidden {
+                            show(app);
+                        } else {
+                            let _ = app.emit("menu", "switch");
+                        }
                     }
                 })
                 .build(),
         )
         .manage(Early(Mutex::new(Some(Vec::new()))))
-        .invoke_handler(tauri::generate_handler![ready, load_ui, save_ui, snippet, notify, resize])
+        .invoke_handler(tauri::generate_handler![ready, load_ui, save_ui, snippet, notify, resize, hide])
         .setup(|app| {
             let store = Store::open(&app.path().app_config_dir()?)?;
             let token = store.settings.token.clone();
@@ -229,6 +245,13 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Agent Office could not start");
+        .build(tauri::generate_context!())
+        .expect("Agent Office could not start")
+        .run(|_app, _event| {
+            // macOS tells the running app when it is opened again, instead of starting a second one.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show(_app);
+            }
+        });
 }

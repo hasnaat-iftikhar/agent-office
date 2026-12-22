@@ -1,6 +1,6 @@
-import type { Shell, UiSettings } from '../shell';
+import { DEFAULTS, type Shell, type UiSettings } from '../shell';
 import type { Signal } from '../core/signals';
-import { building, moments, office, projectTint, room, strip, waiting, type DeskMember, type DeskView, type SessionView, type WaitingView } from '../core/view';
+import { building, moments, office, projectLabel, projectTint, room, strip, waiting, type DeskMember, type DeskView, type SessionView, type WaitingView } from '../core/view';
 import { advance, apply, createWorld, MAIN, markSeen, type Activity, type Status, type World } from '../core/world';
 import { demo } from '../sim/scenarios';
 import { deskCard, TABS, toolLabel, type Tab } from './card';
@@ -39,6 +39,8 @@ const NOTIFY_AFTER = 10_000;
 /** So the demo opens on a busy building, not an empty one. */
 const DEMO_HEAD_START = 8_000;
 const TICK = 250;
+/** Share of the screen the green button fills. */
+const ZOOMED = 0.85;
 /** Something this recent keeps the mug steaming. */
 const WARM = 60_000;
 const CARD_WIDTH = 264;
@@ -74,6 +76,7 @@ export class App {
   private readonly real = createWorld();
   private world: World;
   private place: Place = { level: 'building' };
+  private beforeZoom = DEFAULTS.size;
   /** The last moment shown, so each handoff plays once. */
   private shownMoment = 0;
   /** True until the user picks a place. While true, a single project skips the building. */
@@ -216,6 +219,17 @@ export class App {
     }
     this.drawn = '';
     this.render();
+  }
+
+  /** Fills most of the screen, or goes back to the size before that. */
+  private zoom(): void {
+    const { width } = this.settings.size;
+    const height = Math.min(screen.availHeight * ZOOMED, (screen.availWidth * ZOOMED * DEFAULTS.size.height) / DEFAULTS.size.width);
+    const large = { width: (height * DEFAULTS.size.width) / DEFAULTS.size.height, height };
+    const isLarge = width >= large.width - 8;
+    if (!isLarge) this.beforeZoom = this.settings.size;
+    this.settings.size = isLarge ? this.beforeZoom : large;
+    this.setMode('office');
   }
 
   private rememberSize(): void {
@@ -455,9 +469,9 @@ export class App {
       ...crumbs.flatMap(([label, open], i) => [...(i > 0 ? [el('span', {}, '>')] : []), el('button', { title: label, onClick: open }, label)]),
     );
     this.lights.replaceChildren(
-      el('button', { class: 'light close', title: 'Shrink to the strip', onClick: () => this.setMode('strip') }),
+      el('button', { class: 'light close', title: 'Hide. Bring it back from the menu bar or tray icon', onClick: () => void this.shell.hide() }),
       el('button', { class: 'light shrink', title: 'Shrink to the strip', onClick: () => this.setMode('strip') }),
-      el('button', { class: 'light home', title: 'Back to the building', onClick: () => this.go({ level: 'building' }) }),
+      el('button', { class: 'light zoom', title: 'Bigger or back', onClick: () => this.zoom() }),
     );
     this.tools.replaceChildren(
       ...(!this.settings.setupDone && this.panel?.kind !== 'setup'
@@ -472,10 +486,12 @@ export class App {
     const option = (list: 'pinned' | 'hidden' | 'muted', off: string, on: string) =>
       project !== undefined && el('button', { onClick: () => this.toggle(list, project) }, this.settings[list].includes(project) ? on : off);
     const extra = overflow && el('button', { class: overflow.status === 'needs-you' ? 'needs' : '', onClick: () => this.openOverflow() }, overflow.label);
+    const away = this.place.level === 'building' ? this.hiddenItems().length : 0;
+    const stowed = away > 0 && el('button', { onClick: () => this.openHidden() }, `${away} hidden`);
     const footer = inside
       ? this.dock(inside.desk)
-      : [option('pinned', 'Pin', 'Unpin'), option('muted', 'Mute', 'Unmute'), option('hidden', 'Hide', 'Show'), el('span', { class: 'space' }), extra].filter((each) => each);
-    this.footer.hidden = project === undefined && !extra && !inside;
+      : [option('pinned', 'Pin', 'Unpin'), option('muted', 'Mute', 'Unmute'), option('hidden', 'Hide', 'Show'), stowed, el('span', { class: 'space' }), extra].filter((each) => each);
+    this.footer.hidden = project === undefined && !extra && !stowed && !inside;
     this.footer.classList.toggle('dock', inside !== undefined);
     this.footer.replaceChildren(...(footer as Node[]));
 
@@ -494,6 +510,21 @@ export class App {
       }));
     }
     return room(this.world, place.session, place.path.at(-1)).overflow.map((each) => ({ status: each.status, label: each.type, open: () => this.openDesk(place, each.key) }));
+  }
+
+  private hiddenItems(): ListItem[] {
+    return [...this.world.projects.values()].filter((project) => project.hidden).map(({ ref }) => ({
+      status: 'idle', label: projectLabel(this.world, ref.key), detail: 'click to show',
+      open: () => {
+        this.panel = undefined;
+        this.toggle('hidden', ref.key);
+      },
+    }));
+  }
+
+  private openHidden(): void {
+    this.panel = { kind: 'list', title: 'Hidden projects', items: () => this.hiddenItems() };
+    this.render();
   }
 
   private openOverflow(): void {

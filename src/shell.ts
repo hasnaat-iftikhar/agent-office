@@ -24,6 +24,7 @@ export interface Shell {
   snippet(): Promise<string>;
   notify(title: string, body: string): Promise<void>;
   resize(width: number, height: number, resizable: boolean): Promise<void>;
+  hide(): Promise<void>;
   listen(onSignal: (signal: Signal) => void, onMenu: (item: MenuItem) => void): Promise<void>;
 }
 
@@ -36,6 +37,7 @@ async function desktopShell(): Promise<Shell> {
     snippet: () => invoke('snippet'),
     notify: (title, body) => invoke('notify', { title, body }),
     resize: (width, height, resizable) => invoke('resize', { width, height, resizable }),
+    hide: () => invoke('hide'),
     async listen(onSignal, onMenu) {
       await listen<Signal>('signal', (event) => onSignal(event.payload));
       await listen<MenuItem>('menu', (event) => onMenu(event.payload));
@@ -52,6 +54,7 @@ function browserShell(): Shell {
     snippet: async () => '{ "hooks": "The desktop app shows the real snippet here." }',
     notify: async (title, body) => console.log('notification', title, body),
     resize: async () => {},
+    hide: async () => {},
     listen: async () => {},
   };
 }
