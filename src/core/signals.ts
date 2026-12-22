@@ -60,6 +60,8 @@ export interface HookSignal {
   notification?: string;
   /** Set on PostToolUse of Read, Write and Edit. */
   file?: string;
+  /** Set on PreToolUse: a file name, or the call's short description. Never a command or a prompt. */
+  target?: string;
   /** Set on PreToolUse of SendMessage. */
   message?: { to: string; summary?: string };
   /** Set on PostToolUse of TodoWrite: the whole list. */

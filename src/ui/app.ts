@@ -1,9 +1,11 @@
 import type { Shell, UiSettings } from '../shell';
-import type { Signal, Todo } from '../core/signals';
-import { building, moments, office, projectTint, room, strip, waiting, type DeskView, type SessionView, type WaitingView } from '../core/view';
+import type { Signal } from '../core/signals';
+import { building, moments, office, projectTint, room, strip, waiting, type DeskMember, type DeskView, type SessionView, type WaitingView } from '../core/view';
 import { advance, apply, createWorld, MAIN, markSeen, type Activity, type Status, type World } from '../core/world';
 import { demo } from '../sim/scenarios';
+import { deskCard, TABS, type Tab } from './card';
 import { el } from './dom';
+import { toolIcon, type RoomObject } from './pixel';
 import type { Pose } from './pose';
 import { Scene, type Cell, type Grid } from './scene';
 
@@ -11,9 +13,9 @@ type Place =
   | { level: 'building' }
   | { level: 'office'; project: string }
   /** `path` starts with the main agent and ends with the owner of the open room. `desk` is the window stepped into. */
-  | { level: 'room'; project: string; session: string; path: string[]; desk?: string };
+  | { level: 'room'; project: string; session: string; path: string[]; desk?: string; member?: string };
 
-type Panel = { kind: 'desk' } | { kind: 'list'; title: string; items: () => ListItem[] } | { kind: 'setup'; copied: boolean; step: Step };
+type Panel = { kind: 'card'; tab: Tab } | { kind: 'list'; title: string; items: () => ListItem[] } | { kind: 'setup'; copied: boolean; step: Step };
 /** First launch walks through these in order. `done` shows for a moment after the first real event. */
 type Step = 'welcome' | 'connect' | 'waiting' | 'done';
 
@@ -37,18 +39,36 @@ const NOTIFY_AFTER = 10_000;
 /** So the demo opens on a busy building, not an empty one. */
 const DEMO_HEAD_START = 8_000;
 const TICK = 250;
+/** Something this recent keeps the mug steaming. */
+const WARM = 60_000;
+const CARD_WIDTH = 264;
+const OPENS: Record<RoomObject, Tab> = { board: 'todo', screen: 'work', laptop: 'work', books: 'files', lamp: 'status', person: 'status' };
 
 const waitingKey = (view: WaitingView) => `${view.sessionId}/${view.agentId}/${view.since}`;
 const icon = (status: Status) => el('span', { status }, el('i', { class: 'dot' }, MARKS[status][0]));
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 const pose = (each: { status: Status; activity: Activity }): Pose => (each.status === 'working' ? each.activity : each.status);
+const ORDER: Status[] = ['needs-you', 'failed', 'working', 'finished', 'idle'];
+/** One person stands for a whole office or conversation: whoever needs attention most, with a count of the rest. */
+function first<P extends { pose: Pose }>(people: P[]): { people: P[]; extra?: string } {
+  const lead = people.find((each) => each.pose === 'needs-you') ?? people.find((each) => each.pose === 'failed') ?? people[0];
+  return { people: lead ? [lead] : [], ...(people.length > 1 ? { extra: `+${people.length - 1}` } : {}) };
+}
+
+/** One member of a shared desk, as a desk of their own. */
+const oneOf = (desk: DeskView, member: DeskMember): DeskView => ({
+  key: desk.key,
+  type: desk.type,
+  status: member.status,
+  activity: member.activity,
+  ...(member.tool ? { tool: member.tool } : {}),
+  members: [member],
+  todos: member.todos,
+});
+
 const sessionPose = (view: SessionView): Pose => (view.status === 'working' ? 'tool' : view.status);
 
-function ago(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`;
-}
 
 export class App {
   private readonly real = createWorld();
@@ -62,6 +82,8 @@ export class App {
   private readonly notified = new Set<string>();
   private drawn = '';
   private readonly titles = new Map<string, string>();
+  /** The room you are in, as last seen, so it does not vanish while you read about someone who left. */
+  private lastInside: { key: string; desk: DeskView } | undefined;
   private demoSignals: Signal[] = [];
   private queued = false;
 
@@ -92,7 +114,11 @@ export class App {
   async start(script?: Signal[]): Promise<void> {
     this.root.append(this.stripView, this.officeView);
     this.host.append(this.empty);
-    this.scene = await Scene.create(this.host, (cell) => this.openCell(cell));
+    this.scene = await Scene.create(this.host, {
+      window: (cell) => this.openCell(cell),
+      object: (object, id) => this.openObject(object, id),
+    });
+    addEventListener('keydown', (event) => event.key === 'Escape' && this.back());
 
     if (script) this.play(script);
     else if (!this.settings.setupDone) {
@@ -196,7 +222,7 @@ export class App {
 
   private go(place: Place): void {
     this.place = place;
-    this.panel = place.level === 'room' && place.desk ? { kind: 'desk' } : undefined;
+    this.panel = undefined;
     this.follow = false;
     if (place.level === 'room') markSeen(this.world, place.session);
     this.render();
@@ -206,7 +232,10 @@ export class App {
     if (this.settings.mode === 'strip') this.setMode('office');
     const agent = this.world.sessions.get(view.sessionId)?.agents.get(view.agentId);
     const desk = view.agentId === MAIN ? MAIN : agent?.type;
-    this.go({ level: 'room', project: view.projectKey, session: view.sessionId, path: view.path, ...(desk ? { desk } : {}) });
+    const place = { level: 'room' as const, project: view.projectKey, session: view.sessionId, path: view.path };
+    const shared = desk !== undefined && (this.desk(place, desk)?.members.length ?? 0) > 1;
+    this.go({ ...place, ...(desk ? { desk } : {}), ...(shared ? { member: view.agentId } : {}) });
+    this.openCard('status');
   }
 
   private openCell(cell: Cell): void {
@@ -218,16 +247,57 @@ export class App {
 
   /** Steps into one window. */
   private openDesk(place: Extract<Place, { level: 'room' }>, key: string): void {
-    if (!this.desk(place, key)) return;
-    if (place.desk === key) {
-      this.panel = { kind: 'desk' };
+    if (this.desk(place, key)) this.go({ level: 'room', project: place.project, session: place.session, path: place.path, desk: key });
+  }
+
+  private openObject(object: RoomObject, id: string | undefined): void {
+    const { place } = this;
+    if (place.level !== 'room' || !place.desk) return;
+    // Clicking one person at a shared desk goes to their own room.
+    if (object === 'person' && id && !place.member && (this.inside()?.desk.members.length ?? 0) > 1) this.go({ ...place, member: id });
+    this.openCard(OPENS[object]);
+  }
+
+  private openCard(tab: Tab): void {
+    this.panel = { kind: 'card', tab };
+    this.render();
+  }
+
+  /** Escape closes the card, then steps out one level. */
+  private back(): void {
+    const { place } = this;
+    if (this.panel) {
+      this.panel = undefined;
+      this.follow = false;
       this.render();
-    } else this.go({ ...place, desk: key });
+    } else if (place.level === 'office') this.go({ level: 'building' });
+    else if (place.level === 'room') {
+      const { project, session, path, desk, member } = place;
+      if (member) this.go({ level: 'room', project, session, path, desk: desk! });
+      else if (desk) this.go({ level: 'room', project, session, path });
+      else if (path.length > 1) this.go({ level: 'room', project, session, path: path.slice(0, -1) });
+      else this.go({ level: 'office', project });
+    }
   }
 
   private desk(place: Extract<Place, { level: 'room' }>, key: string): DeskView | undefined {
     const { seated, overflow } = room(this.world, place.session, place.path.at(-1));
     return [...seated, ...overflow].find((desk) => desk?.key === key);
+  }
+
+  /** The room stepped into: the whole desk, or one person from it. */
+  private inside(): { desk: DeskView; gone: boolean } | undefined {
+    const { place } = this;
+    if (place.level !== 'room' || !place.desk) return undefined;
+    const key = `${place.session}/${place.path.join('/')}/${place.desk}/${place.member ?? ''}`;
+    const whole = this.desk(place, place.desk);
+    const only = place.member ? whole?.members.find((member) => member.id === place.member) : undefined;
+    const desk = place.member ? (only && whole ? oneOf(whole, only) : undefined) : whole;
+    if (desk) {
+      this.lastInside = { key, desk };
+      return { desk, gone: false };
+    }
+    return this.lastInside?.key === key ? { desk: this.lastInside.desk, gone: true } : undefined;
   }
 
   private togglePrivate(): void {
@@ -259,10 +329,10 @@ export class App {
       else {
         const missing = place.path.findIndex((id) => !session.agents.has(id));
         if (missing > 0) this.place = { level: 'room', project: place.project, session: place.session, path: place.path.slice(0, missing) };
-        else if (place.desk && !this.desk(place, place.desk)) this.place = { level: 'room', project: place.project, session: place.session, path: place.path };
+        else if (place.desk && !this.inside()) this.place = { level: 'room', project: place.project, session: place.session, path: place.path };
       }
-      if (this.panel?.kind === 'desk' && !(this.place.level === 'room' && this.place.desk)) this.panel = undefined;
     }
+    if (this.panel?.kind === 'card' && !(this.place.level === 'room' && this.place.desk)) this.panel = undefined;
     if (this.place.level === 'office') {
       const project = this.world.projects.get(this.place.project);
       if (!project || project.hidden) this.place = { level: 'building' };
@@ -332,13 +402,14 @@ export class App {
 
     const waits = waiting(this.world);
     const items = this.panel?.kind === 'list' ? this.panel.items() : [];
-    const desk = this.panel?.kind === 'desk' && this.place.level === 'room' && this.place.desk ? this.desk(this.place, this.place.desk) : undefined;
+    const inside = this.inside();
+    const open = this.panel?.kind === 'card' && inside;
     const project = this.place.level === 'office' ? this.place.project : undefined;
     const isEmpty = grid.cells.every((cell) => !cell);
     if (
       !this.changed([
         grid.id, crumbs.map(([label]) => label), overflow, waits.map(waitingKey), this.panel, items, isEmpty, this.settings,
-        desk && [desk, this.recent(desk), waits.filter((view) => desk.members.some((member) => member.id === view.agentId)).map((view) => ago(this.world.now - view.since))],
+        inside && [inside, this.recent(inside.desk), open ? Math.floor(this.world.now / 1000) : 0],
       ])
     )
       return;
@@ -364,11 +435,14 @@ export class App {
     const option = (list: 'pinned' | 'hidden' | 'muted', off: string, on: string) =>
       project !== undefined && el('button', { onClick: () => this.toggle(list, project) }, this.settings[list].includes(project) ? on : off);
     const extra = overflow && el('button', { class: overflow.status === 'needs-you' ? 'needs' : '', onClick: () => this.openOverflow() }, overflow.label);
-    const footer = [option('pinned', 'Pin', 'Unpin'), option('muted', 'Mute', 'Unmute'), option('hidden', 'Hide', 'Show'), el('span', { class: 'space' }), extra].filter((each) => each);
-    this.footer.hidden = project === undefined && !extra;
+    const footer = inside
+      ? this.dock(inside.desk)
+      : [option('pinned', 'Pin', 'Unpin'), option('muted', 'Mute', 'Unmute'), option('hidden', 'Hide', 'Show'), el('span', { class: 'space' }), extra].filter((each) => each);
+    this.footer.hidden = project === undefined && !extra && !inside;
+    this.footer.classList.toggle('dock', inside !== undefined);
     this.footer.replaceChildren(...(footer as Node[]));
 
-    this.renderPanel(items, desk);
+    this.renderPanel(items, inside);
   }
 
   private overflowItems(): ListItem[] {
@@ -390,9 +464,23 @@ export class App {
     this.render();
   }
 
-  private renderPanel(items: ListItem[], desk: DeskView | undefined): void {
+  /** The same four views the objects open, as buttons, so nothing depends on hitting a small object. */
+  private dock(desk: DeskView): Node[] {
+    const counts: Partial<Record<Tab, string>> = {
+      todo: desk.todos.length > 0 ? `${desk.todos.filter((todo) => todo.status === 'completed').length}/${desk.todos.length}` : '',
+      work: desk.members.reduce((sum, member) => sum + member.calls.length, 0).toString(),
+      files: desk.members.reduce((sum, member) => sum + member.files.length, 0).toString(),
+    };
+    const active = this.panel?.kind === 'card' ? this.panel.tab : undefined;
+    return (Object.keys(TABS) as Tab[]).map((tab) =>
+      el('button', { class: tab === active ? 'on' : '', onClick: () => (tab === active ? this.back() : this.openCard(tab)) }, TABS[tab], counts[tab] ? el('b', {}, counts[tab]) : undefined),
+    );
+  }
+
+  private renderPanel(items: ListItem[], inside: { desk: DeskView; gone: boolean } | undefined): void {
     const { panel } = this;
     const close = el('button', { onClick: () => { this.panel = undefined; this.render(); } }, 'Close');
+    const scrolled = this.panelView.scrollTop;
     this.panelView.hidden = !panel;
     if (panel?.kind === 'list') {
       this.panelView.replaceChildren(
@@ -400,56 +488,30 @@ export class App {
         el('ul', {}, ...items.map((item) => el('li', {}, el('button', item.open ? { onClick: item.open } : {}, icon(item.status), item.label, item.detail ? el('small', {}, item.detail) : undefined)))),
         el('div', { class: 'row' }, close),
       );
-    } else if (panel?.kind === 'desk' && desk) {
-      this.panelView.replaceChildren(...this.deskDetails(desk), el('div', { class: 'row' }, close));
+    } else if (panel?.kind === 'card' && inside) {
+      const place = this.place as Extract<Place, { level: 'room' }>;
+      this.panelView.replaceChildren(
+        ...deskCard({
+          tab: panel.tab,
+          desk: inside.desk,
+          gone: inside.gone,
+          now: this.world.now,
+          privateNames: this.world.privateNames,
+          conversation: [this.titles.get(place.session), this.world.projects.get(place.project)?.ref.name].filter(Boolean).join(' · '),
+          history: this.recent(inside.desk),
+          openTeam: (id) => this.go({ level: 'room', project: place.project, session: place.session, path: [...place.path, id] }),
+          openMember: inside.desk.members.length > 1 ? (id) => { this.go({ ...place, member: id }); this.openCard(panel.tab); } : undefined,
+          close: () => this.back(),
+        }),
+      );
+      this.panelView.scrollTop = scrolled;
     } else if (panel?.kind === 'setup') {
       this.panelView.replaceChildren(...this.onboarding(panel));
     }
     this.panelView.classList.toggle('onboard', panel?.kind === 'setup');
-    this.panelView.classList.toggle('side', panel?.kind === 'desk' || panel?.kind === 'list');
-    const side = (panel?.kind === 'desk' || panel?.kind === 'list') && this.host.clientWidth >= 560;
-    this.scene.setInset(side ? Math.min(270, this.host.clientWidth - 20) + 10 : 0);
-  }
-
-  /** Everything known about the agents at one window. */
-  private deskDetails(desk: DeskView): Node[] {
-    const place = this.place as Extract<Place, { level: 'room' }>;
-    const session = this.world.sessions.get(place.session)!;
-    const waits = waiting(this.world).filter((view) => view.sessionId === place.session && desk.members.some((member) => member.id === view.agentId));
-    const current = waits[0];
-    const fact = (label: string, value: string | undefined) => value && el('div', { class: 'fact' }, el('small', {}, label), el('span', {}, value));
-    const asking = current && session.agents.get(current.agentId)?.tool;
-    const doing = desk.status === 'working' ? (desk.tool === 'Agent' ? 'Waiting on their team' : desk.tool ? `Using ${desk.tool}` : 'Thinking') : capital(MARKS[desk.status][1]);
-    const only = desk.members.length === 1 ? desk.members[0]! : undefined;
-    const team = (member: DeskView['members'][number]) => () => this.go({ level: 'room', project: place.project, session: place.session, path: [...place.path, member.id] });
-    const history = this.recent(desk);
-    return [
-      current ? el('h2', {}, el('i', { class: 'hand' }), `${current.agent} needs you`) : el('h2', {}, icon(desk.status), desk.type),
-      ...([
-        current ? fact('Asking for', asking ? `${current.reason} to use ${asking}` : current.reason) : fact('Right now', doing),
-        current && fact('Waiting', ago(this.world.now - current.since)),
-        fact('Working on', only?.description),
-      ].filter((each) => each) as Node[]),
-      ...(only
-        ? only.team > 0 ? [el('button', { class: 'primary', onClick: team(only) }, `Open their team (${only.team})`)] : []
-        : [
-            el('h3', {}, `${desk.members.length} at this desk`),
-            el('ul', {}, ...desk.members.map((member) => el('li', {}, el('button', member.team > 0 ? { onClick: team(member) } : {}, icon(member.status), member.description ?? MARKS[member.status][1], member.team > 0 ? el('small', {}, `team of ${member.team}`) : undefined)))),
-          ]),
-      ...this.todoList(desk.todos),
-      ...(history.length > 0 ? [el('h3', {}, 'Recently'), el('ul', { class: 'history' }, ...history.map((line) => el('li', {}, line)))] : []),
-      ...([fact('Conversation', [this.titles.get(place.session), this.world.projects.get(place.project)?.ref.name].filter(Boolean).join(' · '))].filter((each) => each) as Node[]),
-      ...(current ? [el('p', { class: 'tip' }, 'Answer in the Claude Code window. Agent Office only shows the request.')] : []),
-    ];
-  }
-
-  private todoList(todos: Todo[]): Node[] {
-    if (todos.length === 0) return [];
-    const done = todos.filter((todo) => todo.status === 'completed').length;
-    return [
-      el('h3', {}, `To-do list, ${done} of ${todos.length} done`),
-      el('ul', { class: 'todos' }, ...todos.map((todo, i) => el('li', { class: todo.status }, el('i'), todo.text || `Item ${i + 1}`))),
-    ];
+    this.panelView.classList.toggle('side', panel?.kind === 'card' || panel?.kind === 'list');
+    const side = (panel?.kind === 'card' || panel?.kind === 'list') && this.host.clientWidth >= 560;
+    this.scene.setInset(side ? CARD_WIDTH + 8 : 0);
   }
 
   /** The last few handoffs to or from the agents at one desk, newest first, as short lines. */
@@ -549,9 +611,10 @@ export class App {
       const { seated, overflow } = building(world);
       const cells = seated.map((view): Cell | undefined =>
         view && {
-          key: view.key, title: view.label, status: view.status, dark: view.dark, tint: view.tint, todos: [],
+          key: view.key, title: view.label, status: view.status, dark: view.dark, tint: view.tint, todos: [], calls: [],
+          files: 0, warm: view.sessions.some((session) => world.now - session.activeAt < WARM),
           detail: view.dark ? 'lights off' : `${view.sessions.length} ${view.sessions.length === 1 ? 'conversation' : 'conversations'}`,
-          figures: view.sessions.map((session) => ({ type: MAIN, pose: sessionPose(session) })),
+          ...first(view.sessions.map((session) => ({ id: session.id, type: MAIN, pose: sessionPose(session) }))),
         });
       return { grid: { id: 'building', columns: 3, rows: 2, cells }, crumbs, ...more('more', overflow.map((view) => view.status)) };
     }
@@ -563,8 +626,9 @@ export class App {
       const cells = seated.map((view): Cell | undefined =>
         view && {
           key: view.id, title: view.title, detail: view.detail, status: view.status, dark: view.dim, tint: projectTint(world, place.project),
-          figures: view.agents.map((agent) => ({ type: agent.type, pose: pose(agent) })),
-          todos: view.todos.map((todo) => todo.status),
+          ...first(view.agents.map((agent, i) => ({ id: `${view.id}/${i}`, type: agent.type, pose: pose(agent) }))),
+          todos: view.todos.map((todo) => todo.status), calls: view.calls.map((call) => toolIcon(call.tool)),
+          files: view.files, warm: world.now - view.activeAt < WARM,
         });
       return { grid: { id: place.project, columns: 3, rows: 2, cells }, crumbs, ...more('conversations', overflow.map((view) => view.status)) };
     }
@@ -575,21 +639,35 @@ export class App {
     place.path.forEach((id, i) => {
       crumbs.push([i === 0 ? title : (session.agents.get(id)?.type ?? ''), () => this.go({ level: 'room', project: place.project, session: place.session, path: place.path.slice(0, i + 1) })]);
     });
-    const toCell = (desk: DeskView): Cell => {
+    const toCell = (desk: DeskView, gone = false): Cell => {
       const team = desk.members.reduce((sum, member) => sum + member.team, 0);
+      // Whoever needs you takes a seat first.
+      const seated = [...desk.members].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status)).slice(0, 3);
       return {
-        key: desk.key, title: desk.type, status: desk.status, dark: false, tint: projectTint(world, place.project),
-        detail: desk.status === 'working' ? (desk.tool === 'Agent' ? 'waiting on team' : (desk.tool ?? 'thinking')) : MARKS[desk.status][1],
-        figures: [{ type: desk.key === MAIN ? MAIN : desk.type, pose: pose(desk) }],
+        key: desk.key, title: desk.members.length === 1 ? desk.members[0]!.label : desk.type, status: desk.status, dark: false, tint: projectTint(world, place.project),
+        detail: gone ? 'left the office' : desk.status === 'working' ? (desk.tool === 'Agent' ? 'waiting on team' : (desk.tool ?? 'thinking')) : MARKS[desk.status][1],
+        people: gone ? [] : seated.map((member) => ({ id: member.id, type: desk.key === MAIN ? MAIN : desk.type, pose: pose(member) })),
         todos: desk.todos.map((todo) => todo.status),
-        ...(desk.members.length > 1 ? { count: desk.members.length } : {}),
+        calls: desk.members.flatMap((member) => member.calls).map((call) => toolIcon(call.tool)),
+        files: desk.members.reduce((sum, member) => sum + member.files.length, 0),
+        warm: desk.members.some((member) => world.now - member.activeAt < WARM),
+        ...(desk.members.length > 3 ? { extra: `+${desk.members.length - 3}` } : {}),
         ...(team > 0 ? { team } : {}),
       };
     };
-    const inside = place.desk ? this.desk(place, place.desk) : undefined;
+    const inside = this.inside();
     if (inside) {
-      crumbs.push([inside.type, () => this.go(place)]);
-      return { grid: { id: `${place.session}/${place.path.join('/')}/${inside.key}`, columns: 1, rows: 1, cells: [toCell(inside)] }, crumbs };
+      const { desk, gone } = inside;
+      crumbs.push([desk.type, () => this.go({ level: 'room', project: place.project, session: place.session, path: place.path, desk: place.desk! })]);
+      if (place.member && desk.members[0]!.label !== desk.type) crumbs.push([desk.members[0]!.label, () => this.render()]);
+      const cell = { ...toCell(desk, gone), key: 'inside' };
+      const done = desk.todos.filter((todo) => todo.status === 'completed').length;
+      const hints: Grid['hints'] = {
+        board: desk.todos.length > 0 ? `To-do ${done}/${desk.todos.length}` : 'No to-do list',
+        screen: 'What is running', laptop: 'What is running', books: 'Files touched', lamp: 'Status',
+        person: desk.members.length > 1 ? 'Open their room' : 'Status',
+      };
+      return { grid: { id: `${place.session}/${place.path.join('/')}/${place.desk}/${place.member ?? ''}`, columns: 1, rows: 1, cells: [cell], inside: true, hints }, crumbs };
     }
     const desks = room(world, place.session, place.path.at(-1));
     const cells = desks.seated.map((desk) => desk && toCell(desk));

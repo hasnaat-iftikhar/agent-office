@@ -8,7 +8,7 @@ importers:
 
   .:
     dependencies:
-      '@fontsource/pixelify-sans':
+      '@fontsource/jersey-15':
         specifier: 5.3.1
         version: 5.3.1
       '@tauri-apps/api':
@@ -36,8 +36,8 @@ importers:
 
 packages:
 
-  '@fontsource/pixelify-sans@5.3.1':
-    resolution: {integrity: sha512-K0LXKpITSpGAGUhmIDyfyKG0ooPwqeunFn871emxD98YwWGIPWBMmfPwjObnbShxSQeq56BNvYP/ZGgUXPWtKA==}
+  '@fontsource/jersey-15@5.3.1':
+    resolution: {integrity: sha512-uzPNz0PiLJb1YoyfC6rszDonu+WqzZtQoKCuwa4O9ELb4zfP65EhbmtZjQN81mHkIxbOc0T0qYJKPn0Oy6Sqow==}
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -673,7 +673,7 @@ packages:
 
 snapshots:
 
-  '@fontsource/pixelify-sans@5.3.1': {}
+  '@fontsource/jersey-15@5.3.1': {}
 
   '@jridgewell/resolve-uri@3.1.3': {}
 

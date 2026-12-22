@@ -18,6 +18,17 @@ export const TIMING = {
 
 export const CAPACITY = { building: 6, office: 6, room: 6 } as const;
 
+/** One tool call, running or done. */
+export interface Call {
+  tool: string;
+  target?: string;
+  /** When it started. */
+  at: number;
+  failed?: boolean;
+}
+
+export type FileUse = 'read' | 'changed';
+
 export interface Agent {
   id: string;
   type: string;
@@ -30,8 +41,16 @@ export interface Agent {
   status: Status;
   activity: Activity;
   tool?: string;
-  runningTools: Map<string, string>;
+  runningTools: Map<string, Call>;
   todos: Todo[];
+  /** The last few finished calls, oldest first. */
+  steps: Call[];
+  /** File names it has touched. */
+  files: Map<string, FileUse>;
+  /** When the status last changed. */
+  since: number;
+  /** When it last did anything. */
+  activeAt: number;
   waitingFor?: string;
   waitingSince?: number;
   leftAt?: number;
@@ -99,6 +118,18 @@ export interface World {
 export const createWorld = (now = 0): World => ({ now, projects: new Map(), sessions: new Map(), seats: new Map(), privateNames: false, moments: [], momentCount: 0 });
 
 const MOMENTS_KEPT = 50;
+const STEPS_KEPT = 6;
+const FILES_KEPT = 40;
+
+const fileName = (path: string) => path.split(/[\\/]/).at(-1)!;
+
+function touch(agent: Agent, path: string, tool: string | undefined): void {
+  const name = fileName(path);
+  const use = tool === 'Read' ? (agent.files.get(name) ?? 'read') : 'changed';
+  agent.files.delete(name);
+  agent.files.set(name, use);
+  if (agent.files.size > FILES_KEPT) agent.files.delete(agent.files.keys().next().value!);
+}
 
 function happened(world: World, moment: Omit<Moment, 'id'>): void {
   world.moments.push({ ...moment, id: ++world.momentCount });
@@ -119,13 +150,17 @@ const WAITING_NOTIFICATIONS = new Map([
 
 export function apply(world: World, signal: Signal): void {
   world.now = Math.max(world.now, signal.at);
+  const before = new Map(everyone(world).map((agent) => [agent, agent.status]));
   if (signal.kind === 'hook') applyHook(world, signal);
   else if (signal.kind === 'meta') applyMeta(world, signal);
   else applyRoster(world, signal);
+  for (const agent of everyone(world)) if (before.get(agent) !== agent.status) agent.since = signal.at;
 }
 
+const everyone = (world: World): Agent[] => [...world.sessions.values()].flatMap((session) => [...session.agents.values()]);
+
 function newAgent(id: string, type: string): Agent {
-  return { id, type, spawnConfirmed: false, status: 'idle', activity: 'thinking', runningTools: new Map(), todos: [] };
+  return { id, type, spawnConfirmed: false, status: 'idle', activity: 'thinking', runningTools: new Map(), todos: [], steps: [], files: new Map(), since: 0, activeAt: 0 };
 }
 
 function ensureProject(world: World, ref: ProjectRef): Project {
@@ -172,7 +207,7 @@ function work(agent: Agent): void {
   delete agent.waitingFor;
   delete agent.waitingSince;
   delete agent.leftAt;
-  const tool = [...agent.runningTools.values()].at(-1);
+  const tool = [...agent.runningTools.values()].at(-1)?.tool;
   if (tool === undefined) {
     agent.activity = 'thinking';
     delete agent.tool;
@@ -203,6 +238,8 @@ function applyHook(world: World, s: HookSignal): void {
 
   const agent = s.agentId ? ensureAgent(session, s.agentId, s.agentType) : mainAgent(session);
 
+  agent.activeAt = s.at;
+
   switch (s.event) {
     case 'UserPromptSubmit':
       agent.runningTools.clear();
@@ -211,7 +248,7 @@ function applyHook(world: World, s: HookSignal): void {
 
     case 'PreToolUse': {
       const tool = s.tool ?? 'tool';
-      if (s.toolUseId) agent.runningTools.set(s.toolUseId, tool);
+      if (s.toolUseId) agent.runningTools.set(s.toolUseId, { tool, at: s.at, ...(s.target ? { target: s.target } : {}) });
       if (s.spawn && s.toolUseId) {
         session.spawns.set(s.toolUseId, { toolUseId: s.toolUseId, parentId: agent.id, ...s.spawn });
       }
@@ -229,7 +266,12 @@ function applyHook(world: World, s: HookSignal): void {
 
     case 'PostToolUse':
     case 'PostToolUseFailure': {
-      if (s.toolUseId) agent.runningTools.delete(s.toolUseId);
+      const call = s.toolUseId ? agent.runningTools.get(s.toolUseId) : undefined;
+      if (s.toolUseId && call) {
+        agent.runningTools.delete(s.toolUseId);
+        agent.steps = [...agent.steps, s.event === 'PostToolUseFailure' ? { ...call, failed: true } : call].slice(-STEPS_KEPT);
+      }
+      if (s.file && s.event === 'PostToolUse') touch(agent, s.file, s.tool);
       if (s.spawnedAgentId && s.toolUseId) link(session, s.spawnedAgentId, s.toolUseId);
       if (s.file && s.event === 'PostToolUse') passFile(world, session, agent.id, s);
       if (s.todos) agent.todos = s.todos;
@@ -306,7 +348,7 @@ function passFile(world: World, session: Session, agentId: string, s: HookSignal
   }
   const writer = session.writers.get(path);
   if (!writer || writer === agentId) return;
-  happened(world, { at: s.at, sessionId: session.id, kind: 'file', from: writer, to: agentId, text: path.split(/[\\/]/).at(-1)! });
+  happened(world, { at: s.at, sessionId: session.id, kind: 'file', from: writer, to: agentId, text: fileName(path) });
 }
 
 function addressee(session: Session, to: string): string | undefined {

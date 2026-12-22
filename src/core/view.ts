@@ -1,6 +1,6 @@
 import { seat, type Seating } from './seats';
 import type { Todo } from './signals';
-import { CAPACITY, MAIN, TIMING, mainAgent, type Activity, type Agent, type Moment, type Session, type Status, type World } from './world';
+import { CAPACITY, MAIN, TIMING, mainAgent, type Activity, type Agent, type Call, type FileUse, type Moment, type Session, type Status, type World } from './world';
 
 const PRIORITY: readonly Status[] = ['needs-you', 'failed', 'working', 'finished', 'idle'];
 
@@ -31,6 +31,10 @@ export interface SessionView {
   agents: { type: string; status: Status; activity: Activity }[];
   /** The main agent's to-do list. */
   todos: Todo[];
+  /** Tools the main agent is running right now. */
+  calls: Call[];
+  files: number;
+  activeAt: number;
 }
 
 export interface DeskView {
@@ -46,9 +50,20 @@ export interface DeskView {
 
 export interface DeskMember {
   id: string;
+  /** "Explore", or "Explore 2" when several share a desk. */
+  label: string;
   description?: string;
   status: Status;
+  activity: Activity;
   team: number;
+  tool?: string;
+  waitingFor?: string;
+  since: number;
+  activeAt: number;
+  todos: Todo[];
+  calls: Call[];
+  steps: Call[];
+  files: [name: string, use: FileUse][];
 }
 
 export interface WaitingView {
@@ -112,6 +127,28 @@ export function sessionTitle(world: World, session: Session): string {
 
 const visibleTodos = (world: World, todos: Todo[]): Todo[] => (world.privateNames ? todos.map((todo) => ({ ...todo, text: '' })) : todos);
 
+const visibleCalls = (world: World, calls: Iterable<Call>): Call[] => [...calls].map(({ target, ...call }) => (target && !world.privateNames ? { ...call, target } : call));
+
+function toMember(world: World, session: Session, agent: Agent, label: string): DeskMember {
+  const team = descendants(session, agent.id);
+  return {
+    id: agent.id,
+    label,
+    status: highest([agent.status, ...team.map((each) => each.status)]),
+    activity: agent.activity,
+    team: team.length,
+    ...(agent.description && !world.privateNames ? { description: agent.description } : {}),
+    ...(agent.tool ? { tool: agent.tool } : {}),
+    ...(agent.waitingFor ? { waitingFor: agent.waitingFor } : {}),
+    since: agent.since,
+    activeAt: agent.activeAt,
+    todos: visibleTodos(world, agent.todos),
+    calls: visibleCalls(world, agent.runningTools.values()),
+    steps: visibleCalls(world, agent.steps),
+    files: [...agent.files].reverse().map(([name, use], i) => [world.privateNames ? `File ${i + 1}` : name, use]),
+  };
+}
+
 const toSessionView = (world: World, session: Session): SessionView => {
   const status = sessionStatus(session);
   return {
@@ -124,6 +161,9 @@ const toSessionView = (world: World, session: Session): SessionView => {
       .sort((a, b) => Number(b.id === MAIN) - Number(a.id === MAIN) || PRIORITY.indexOf(a.status) - PRIORITY.indexOf(b.status))
       .map(({ type, status: each, activity }) => ({ type, status: each, activity })),
     todos: visibleTodos(world, mainAgent(session).todos),
+    calls: visibleCalls(world, mainAgent(session).runningTools.values()),
+    files: mainAgent(session).files.size,
+    activeAt: mainAgent(session).activeAt,
   };
 };
 
@@ -185,7 +225,7 @@ export function room(world: World, sessionId: string, ownerId: string = MAIN): S
       status: main.status,
       activity: main.activity,
       ...(main.tool ? { tool: main.tool } : {}),
-      members: [{ id: MAIN, status: main.status, team: 0 }],
+      members: [{ ...toMember(world, session, main, 'Main agent'), status: main.status, team: 0 }],
       todos: visibleTodos(world, main.todos),
     });
   }
@@ -193,15 +233,7 @@ export function room(world: World, sessionId: string, ownerId: string = MAIN): S
 }
 
 function toDesk(world: World, session: Session, type: string, agents: Agent[]): DeskView {
-  const members = agents.map((agent) => {
-    const team = descendants(session, agent.id);
-    return {
-      id: agent.id,
-      status: highest([agent.status, ...team.map((each) => each.status)]),
-      team: team.length,
-      ...(agent.description && !world.privateNames ? { description: agent.description } : {}),
-    };
-  });
+  const members = agents.map((agent, i) => toMember(world, session, agent, agents.length > 1 ? `${type} ${i + 1}` : type));
   const lead = agents.find((agent) => agent.status === 'needs-you') ?? agents.find((agent) => agent.status === 'working') ?? agents[0]!;
   return {
     key: type,

@@ -17,7 +17,7 @@ export interface Task {
   type: string;
   description?: string;
   /** Tools it runs one after another, as [name, milliseconds]. */
-  steps?: [tool: string, ms: number][];
+  steps?: [tool: string, ms: number, target?: string][];
   /** Agents it starts together after its steps. */
   team?: Task[];
   background?: boolean;
@@ -70,12 +70,13 @@ export class Simulation {
   run(session: SimSession, agentId: string, task: Task, start: number): number {
     const who = agentId === MAIN ? {} : { agentId, agentType: task.type };
     let at = start;
-    for (const [tool, ms] of task.steps ?? []) {
+    for (const [tool, ms, target] of task.steps ?? []) {
       at += this.between(200, 900);
       const toolUseId = this.id('tool');
-      session.hook(at, 'PreToolUse', { ...who, tool, toolUseId });
+      session.hook(at, 'PreToolUse', { ...who, tool, toolUseId, ...(target ? { target } : {}) });
       at += ms;
-      session.hook(at, 'PostToolUse', { ...who, tool, toolUseId });
+      const file = target && (tool === 'Read' || tool === 'Edit' || tool === 'Write') ? { file: target } : {};
+      session.hook(at, 'PostToolUse', { ...who, tool, toolUseId, ...file });
     }
     if (!task.team?.length) return at + this.between(200, 900);
 

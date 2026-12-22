@@ -38,6 +38,9 @@ pub struct Hook {
     /// Path of the file a finished Read, Write or Edit touched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// A file name or a call's short description, from a starting tool call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<Message>,
     /// The whole to-do list, from a finished TodoWrite.
@@ -189,6 +192,12 @@ impl Hook {
             .filter(|_| event == "PostToolUse")
             .filter(|_| matches!(tool.as_deref(), Some("Read" | "Write" | "Edit")))
             .and_then(|input| text(input, "file_path"));
+        let target = input.filter(|_| event == "PreToolUse").and_then(|input| {
+            match text(input, "file_path") {
+                Some(path) => path.rsplit(['/', '\\']).next().and_then(first_line),
+                None => text(input, "description").and_then(|words| first_line(&words)),
+            }
+        });
         let message = input
             .filter(|_| event == "PreToolUse" && tool.as_deref() == Some("SendMessage"))
             .and_then(|input| {
@@ -224,6 +233,7 @@ impl Hook {
                 .and_then(|r| text(r, "agentId")),
             notification: text(payload, "notification_type"),
             file,
+            target,
             message,
             todos: list,
             task,

@@ -95,6 +95,7 @@ fn recorder() -> impl FnMut(&Signal) {
             Signal::Hook(hook) => {
                 hook.title = None;
                 hook.file = None;
+                hook.target = None;
                 hook.message = None;
                 hook.result = None;
                 hook.todos = None;

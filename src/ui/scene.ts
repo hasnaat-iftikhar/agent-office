@@ -1,29 +1,20 @@
 // The desktop shell forbids generated code, which Pixi uses by default.
 import 'pixi.js/unsafe-eval';
-import { Application, Container, Graphics, Text } from 'pixi.js';
+import { Application, Container, Graphics, Rectangle, Text } from 'pixi.js';
 import type { Status } from '../core/world';
-import { chip, icon, loadArt, PIXEL_FONT, Room, ROOM, type Icon, type NoteStatus } from './pixel';
-import { color, type Pose } from './pose';
-
-export interface Figure {
-  type: string;
-  pose: Pose;
-}
+import { chip, icon, loadArt, PIXEL_FONT, Room, ROOM, type Hotspot, type Icon, type Look, type RoomObject } from './pixel';
+import { color } from './pose';
 
 /** One lit window: an office, a conversation or an agent's desk. The scene draws all levels from this. */
-export interface Cell {
+export interface Cell extends Omit<Look, 'empty'> {
   key: string;
   title: string;
   detail: string;
-  status: Status;
   dark: boolean;
   /** Hue in degrees. */
   tint: number;
-  figures: Figure[];
-  /** The to-do list pinned on the wall. */
-  todos: NoteStatus[];
-  /** Agents at this desk, when more than one. */
-  count?: number;
+  /** A tag in the corner: how many more are here than are drawn. */
+  extra?: string;
   /** Agents below this one. */
   team?: number;
 }
@@ -56,6 +47,15 @@ export interface Grid {
   columns: number;
   rows: number;
   cells: (Cell | undefined)[];
+  /** One room, filling the view, whose objects can be clicked. */
+  inside?: boolean;
+  /** What to say about each object on hover. */
+  hints?: Partial<Record<RoomObject, string>>;
+}
+
+export interface Clicks {
+  window(cell: Cell): void;
+  object(object: RoomObject, id: string | undefined): void;
 }
 
 const BADGE: Partial<Record<Status, { fill: number; ink: number; icon: Icon }>> = {
@@ -65,57 +65,65 @@ const BADGE: Partial<Record<Status, { fill: number; ink: number; icon: Icon }>> 
   finished: { fill: 0x30a46c, ink: 0xffffff, icon: 'check' },
 };
 
-const WALL = { base: 0x2a1840, line: 0x22122f, frame: 0x150a22, trim: 0x6b3d86, ledge: 0x8a52a0, ledgeLight: 0xb97cc0 };
-const PLATE = 36;
+const WALL = { base: 0x1c1d21, line: 0x141518, frame: 0x08090b, trim: 0x4a4d55, ledge: 0x80838c, ledgeLight: 0xc3c6cd };
+const PLATE = 40;
 const EDGE = 3;
 const FRAME = 1000 / 20;
 
-const label = (size: number, fill: number, weight: '400' | '700' = '400') => new Text({ style: { fontFamily: PIXEL_FONT, fontSize: size, fontWeight: weight, fill } });
+const label = (size: number, fill: number) => new Text({ style: { fontFamily: PIXEL_FONT, fontSize: size, fill } });
 
 class CellView {
   readonly view = new Container();
   private readonly frame = new Graphics();
   private readonly room = new Room();
   private readonly mask = new Graphics();
-  private readonly alarm = new Graphics();
   private readonly glow = new Graphics();
   private readonly marks = new Container();
-  private readonly title = label(13, 0xffffff, '700');
-  private readonly detail = label(11, 0xd9c8ee);
+  private readonly hotspots = new Container();
+  private readonly hint = new Container();
+  private readonly title = label(17, 0xf4f2ec);
+  private readonly detail = label(14, 0xb4b7c0);
   private badge: Container | undefined;
   private drawn = '';
   private cell: Cell | undefined;
+  private inside = false;
   private badgeY = 0;
   /** Where the person sits, in scene coordinates relative to this view. */
   private person = { x: 0, y: 0, top: 0 };
 
-  constructor(onOpen: (cell: Cell) => void) {
+  constructor(private readonly clicks: Clicks) {
     this.title.anchor.set(0.5, 0);
     this.detail.anchor.set(0.5, 0);
     this.room.view.mask = this.mask;
-    this.view.addChild(this.frame, this.room.view, this.mask, this.alarm, this.glow, this.marks, this.title, this.detail);
-    this.view.on('pointertap', () => this.cell && onOpen(this.cell));
-    this.view.on('pointerover', () => (this.glow.alpha = 1));
+    this.room.view.addChild(this.hotspots);
+    this.view.addChild(this.frame, this.room.view, this.mask, this.glow, this.marks, this.hint, this.title, this.detail);
+    this.view.on('pointertap', () => !this.inside && this.cell && clicks.window(this.cell));
+    this.view.on('pointerover', () => (this.glow.alpha = this.inside ? 0 : 1));
     this.view.on('pointerout', () => (this.glow.alpha = 0));
   }
 
-  update(cell: Cell | undefined, width: number, height: number): void {
+  update(cell: Cell | undefined, width: number, height: number, grid: Grid): void {
     this.cell = cell;
-    const look = JSON.stringify([cell, width, height]);
+    this.inside = grid.inside === true;
+    const look = JSON.stringify([cell, width, height, grid.hints]);
     if (look === this.drawn) return;
     this.drawn = look;
 
-    const margin = 5;
-    const x = margin + 2;
-    const y = margin;
-    const w = Math.round(width - 2 * x);
-    const h = Math.round(height - margin - PLATE - 5);
+    let w = Math.round(width - 14);
+    let h = Math.round(height - PLATE - 10);
+    // A room you have stepped into keeps its whole picture.
+    if (this.inside) {
+      w = Math.min(w, Math.round((h * ROOM.width) / ROOM.height));
+      h = Math.min(h, Math.round((w * ROOM.height) / ROOM.width));
+    }
+    const x = Math.round((width - w) / 2);
+    const y = 5;
     const inner = { x: x + EDGE, y: y + EDGE, w: w - 2 * EDGE, h: h - 2 * EDGE };
 
     this.frame.clear();
     chip(this.frame, x - 2, y - 2, w + 4, h + 4, EDGE, WALL.trim);
     chip(this.frame, x, y, w, h, EDGE, WALL.frame);
-    this.frame.rect(x - 4, y + h + 2, w + 8, 4).fill(WALL.ledge).rect(x - 4, y + h + 2, w + 8, 1).fill(WALL.ledgeLight).rect(x - 2, y + h + 6, w + 4, 2).fill(WALL.frame);
+    this.frame.rect(x - 4, y + h + 2, w + 8, 3).fill(WALL.ledge).rect(x - 4, y + h + 2, w + 8, 1).fill(WALL.ledgeLight).rect(x - 2, y + h + 5, w + 4, 2).fill(WALL.frame);
     this.mask.clear().rect(inner.x, inner.y, inner.w, inner.h).fill(0xffffff);
 
     // The room covers the window with the desk in the middle. A wide window loses some floor and ceiling, not the head.
@@ -125,28 +133,33 @@ class CellView {
     const top = clamp(inner.y + inner.h / 2 - ROOM.middle * scale, inner.y + inner.h - (ROOM.inner.y + ROOM.inner.height) * scale, inner.y - ROOM.inner.y * scale);
     this.room.view.scale.set(scale);
     this.room.view.position.set(left, top);
-    this.person = { x: left + 160 * scale, y: top + 160 * scale, top: top + 100 * scale };
+    this.person = { x: left + 160 * scale, y: top + 180 * scale, top: top + 130 * scale };
 
-    const lead = cell?.figures.find((each) => each.pose === 'needs-you') ?? cell?.figures.find((each) => each.pose === 'failed') ?? cell?.figures[0];
-    this.room.set({ figure: lead, todos: cell?.todos ?? [] });
-    this.room.view.tint = !cell ? 0x3d3670 : cell.dark ? 0x6c66a8 : 0xffffff;
+    const spots = this.room.set({
+      people: cell?.people ?? [],
+      todos: cell?.todos ?? [],
+      calls: cell?.calls ?? [],
+      files: cell?.files ?? 0,
+      status: cell?.status ?? 'idle',
+      warm: cell?.warm ?? false,
+      empty: !cell || (cell.dark && cell.people.length === 0),
+    });
+    this.room.view.alpha = cell?.dark && cell.people.length > 0 ? 0.6 : 1;
 
+    this.view.eventMode = cell && !this.inside ? 'static' : 'passive';
+    this.view.cursor = cell && !this.inside ? 'pointer' : 'default';
     const waits = cell?.status === 'needs-you';
-    this.view.eventMode = cell ? 'static' : 'none';
-    this.view.cursor = cell ? 'pointer' : 'default';
-    this.alarm.clear();
-    if (waits) this.alarm.rect(inner.x, inner.y, inner.w, inner.h).fill(0xffa000);
-    this.alarm.visible = waits;
     this.glow.clear().rect(inner.x, inner.y, inner.w, inner.h).fill({ color: waits ? 0xffb020 : 0xffffff, alpha: waits ? 0.14 : 0.07 });
     this.glow.alpha = 0;
+    this.buildHotspots(this.inside && cell ? spots : [], grid.hints ?? {}, { x: left, y: top, scale });
 
-    this.fit(this.title, cell?.title ?? 'Empty', width - 22);
+    this.fit(this.title, cell?.title ?? 'Empty', width - 24);
     this.fit(this.detail, cell?.detail ?? '', width - 10);
-    this.title.position.set(Math.round(width / 2) + (cell ? 6 : 0), y + h + 9);
+    this.title.position.set(Math.round(width / 2) + (cell ? 6 : 0), y + h + 7);
     this.detail.position.set(Math.round(width / 2), y + h + 24);
     this.title.alpha = !cell || cell.dark ? 0.5 : 1;
     this.detail.alpha = cell?.dark ? 0.6 : 1;
-    if (cell) this.frame.rect(Math.round(width / 2 - this.title.width / 2) - 4, y + h + 13, 6, 6).fill(color(cell.tint, 0.65, cell.dark ? 0.35 : 0.65));
+    if (cell) this.frame.rect(Math.round(width / 2 - this.title.width / 2) - 5, y + h + 13, 6, 6).fill(color(cell.tint, 0.65, cell.dark ? 0.35 : 0.65));
 
     this.marks.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.badge = undefined;
@@ -162,12 +175,37 @@ class CellView {
       art.position.set(inner.x + inner.w - 14, this.badgeY);
       this.marks.addChild(art);
     }
-    const extra = cell.count !== undefined ? `×${cell.count}` : cell.figures.length > 1 ? `+${cell.figures.length - 1}` : undefined;
-    if (extra) this.marks.addChild(this.pill(extra, inner.x + 4, inner.y + 4, 0x6b4bb8));
+    if (cell.extra) this.marks.addChild(this.pill(cell.extra, inner.x + 4, inner.y + 4));
     if (cell.team) {
-      const team = this.pill(`team ${cell.team}`, 0, inner.y + inner.h - 21, 0x8a5a12);
+      const team = this.pill(`team ${cell.team}`, 0, inner.y + inner.h - 22);
       team.x = inner.x + inner.w - team.width - 4;
       this.marks.addChild(team);
+    }
+  }
+
+  private buildHotspots(spots: Hotspot[], hints: Partial<Record<RoomObject, string>>, room: { x: number; y: number; scale: number }): void {
+    this.hotspots.removeChildren().forEach((child) => child.destroy({ children: true }));
+    this.hint.removeChildren().forEach((child) => child.destroy({ children: true }));
+    for (const spot of spots) {
+      const area = new Graphics().rect(spot.x, spot.y, spot.width, spot.height).fill({ color: 0xffffff, alpha: 0.12 });
+      area.alpha = 0;
+      area.hitArea = new Rectangle(spot.x, spot.y, spot.width, spot.height);
+      area.eventMode = 'static';
+      area.cursor = 'pointer';
+      area.on('pointertap', () => this.clicks.object(spot.object, spot.id));
+      area.on('pointerover', () => {
+        area.alpha = 1;
+        const words = hints[spot.object];
+        if (!words) return;
+        const tip = this.pill(words, 0, 0);
+        tip.position.set(Math.round(room.x + (spot.x + spot.width / 2) * room.scale - tip.width / 2), Math.round(room.y + spot.y * room.scale - 22));
+        this.hint.addChild(tip);
+      });
+      area.on('pointerout', () => {
+        area.alpha = 0;
+        this.hint.removeChildren().forEach((child) => child.destroy({ children: true }));
+      });
+      this.hotspots.addChild(area);
     }
   }
 
@@ -179,13 +217,14 @@ class CellView {
     while (text.width > width && end > 0);
   }
 
-  private pill(words: string, x: number, y: number, fill: number): Container {
+  private pill(words: string, x: number, y: number): Container {
     const box = new Container();
-    const text = label(11, 0xffffff, '700');
+    const text = label(15, 0xf4f2ec);
     text.text = words;
-    text.position.set(5, 1);
+    text.position.set(6, 1);
     const back = new Graphics();
-    chip(back, 0, 0, Math.round(text.width) + 10, 17, 2, fill);
+    chip(back, -2, -2, Math.round(text.width) + 16, 22, 2, WALL.ledge);
+    chip(back, 0, 0, Math.round(text.width) + 12, 18, 2, WALL.frame);
     box.addChild(back, text);
     box.position.set(x, y);
     return box;
@@ -198,7 +237,6 @@ class CellView {
 
   move(time: number): void {
     this.room.move(time);
-    if (this.alarm.visible) this.alarm.alpha = time === 0 || Math.floor(time * 2) % 2 === 0 ? 0.2 : 0.05;
     if (this.badge) this.badge.y = this.badgeY + (this.cell?.status === 'needs-you' && Math.floor(time * 4) % 2 === 1 ? -3 : 0);
   }
 }
@@ -210,7 +248,7 @@ export class Scene {
   private readonly air = new Container();
   private flights: Flight[] = [];
   private nextStart = 0;
-  /** Space on the right covered by the side panel. The windows move out from under it. */
+  /** Space on the right covered by the card. The windows move out from under it. */
   private inset = 0;
   private grid: Grid | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -219,18 +257,18 @@ export class Scene {
   private constructor(
     private readonly app: Application,
     private readonly host: HTMLElement,
-    private readonly onOpen: (cell: Cell) => void,
+    private readonly clicks: Clicks,
   ) {
     app.stage.addChild(this.wall, this.windows, this.air);
     new ResizeObserver(() => this.redraw()).observe(host);
   }
 
-  static async create(host: HTMLElement, onOpen: (cell: Cell) => void): Promise<Scene> {
+  static async create(host: HTMLElement, clicks: Clicks): Promise<Scene> {
     const app = new Application();
     await loadArt();
     await app.init({ backgroundAlpha: 0, antialias: false, resolution: devicePixelRatio, autoDensity: true, autoStart: false, sharedTicker: false });
     host.append(app.canvas);
-    return new Scene(app, host, onOpen);
+    return new Scene(app, host, clicks);
   }
 
   show(grid: Grid): void {
@@ -258,23 +296,23 @@ export class Scene {
       const token = new Container();
       const card = new Graphics();
       chip(card, -15, -14, 30, 28, EDGE, WALL.frame);
-      chip(card, -13, -12, 26, 24, 2, 0xfff4dc);
-      icon(card, PASS_ICON[pass.kind], 0, 0, 2, 0x3a2450);
+      chip(card, -13, -12, 26, 24, 2, 0xf4f2ec);
+      icon(card, PASS_ICON[pass.kind], 0, 0, 2, 0x22242a);
       token.addChild(card);
       const bubble = new Container();
-      const words = label(12, 0x1d1030);
+      const words = label(16, 0x15161a);
       words.style.wordWrap = true;
-      words.style.wordWrapWidth = Math.max(110, width - 30);
+      words.style.wordWrapWidth = Math.max(120, width - 30);
       words.text = pass.text ?? { task: 'New task', report: 'Done, here you go', file: 'Passing a file', message: 'Message' }[pass.kind];
       words.anchor.set(0.5, 1);
       const w = Math.round(words.width) + 18;
-      const h = Math.round(words.height) + 12;
+      const h = Math.round(words.height) + 10;
       const back = new Graphics();
       chip(back, -w / 2 - 2, -h - 8, w + 4, h + 4, EDGE, WALL.frame);
-      chip(back, -w / 2, -h - 6, w, h, 2, 0xfff4dc);
-      back.rect(-6, -6, 12, 3).rect(-3, -3, 6, 3).fill(0xfff4dc);
+      chip(back, -w / 2, -h - 6, w, h, 2, 0xf4f2ec);
+      back.rect(-6, -6, 12, 3).rect(-3, -3, 6, 3).fill(0xf4f2ec);
       bubble.addChild(back, words);
-      words.y = -12;
+      words.y = -11;
       const right = this.host.clientWidth - this.inset;
       bubble.position.set(Math.round(Math.min(Math.max(from.x, w / 2 + 4), right - w / 2 - 4)), Math.round(Math.max(from.top, h + 12)));
       bubble.alpha = 0;
@@ -350,12 +388,12 @@ export class Scene {
     for (const { cell, key, i } of places) {
       let view = this.cells.get(key);
       if (!view) {
-        view = new CellView(this.onOpen);
+        view = new CellView(this.clicks);
         this.cells.set(key, view);
         this.windows.addChild(view.view);
       }
       view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
-      view.update(cell, width, height);
+      view.update(cell, width, height, grid);
     }
     if (this.timer === undefined) this.frame();
   }

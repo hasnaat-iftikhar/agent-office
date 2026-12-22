@@ -11,16 +11,16 @@ export function demo(offset = 0): Simulation {
   login.hook(offset + 900, 'PreToolUse', { tool: 'Read', toolUseId: 'd1' });
   login.hook(offset + 2_400, 'PostToolUse', { tool: 'Read', toolUseId: 'd1' });
   const explorers: Task[] = [
-    ['Find the login form', 'Login form is in LoginForm.tsx'],
-    ['Find the session code', 'Sessions expire in auth/session.ts'],
-    ['Find the tests', 'Tests live in login.test.ts'],
-  ].map(([description, result]) => ({
+    ['Find the login form', 'Login form is in LoginForm.tsx', 'LoginForm.tsx'],
+    ['Find the session code', 'Sessions expire in auth/session.ts', 'session.ts'],
+    ['Find the tests', 'Tests live in login.test.ts', 'login.test.ts'],
+  ].map(([description, result, file]) => ({
     type: 'Explore',
     description: description!,
     result: result!,
-    steps: [['Grep', 3_000], ['WebSearch', 5_000], ['Read', 6_000], ['Grep', 5_000], ['Read', 9_000]],
+    steps: [['Grep', 3_000], ['WebSearch', 5_000], ['Read', 6_000, file!], ['Grep', 5_000], ['Read', 9_000, file!]],
   }));
-  sim.run(login, 'main', { type: 'main', team: [...explorers, { type: 'worker', description: 'Write the fix', steps: [['Read', 3_000], ['Edit', 6_000], ['Bash', 26_000]] }] }, offset + 3_000);
+  sim.run(login, 'main', { type: 'main', team: [...explorers, { type: 'worker', description: 'Write the fix', steps: [['Read', 3_000, 'session.ts'], ['Edit', 6_000, 'session.ts'], ['Bash', 26_000, 'Run the login tests']] }] }, offset + 3_000);
 
   const reviewer = { agentId: `demo-reviewer-${offset}`, agentType: 'reviewer' };
   const tester = { agentId: `demo-tester-${offset}`, agentType: 'tester' };
@@ -47,10 +47,12 @@ export function demo(offset = 0): Simulation {
   login.hook(offset + 9_000, 'PreToolUse', { ...reviewer, tool: 'SendMessage', toolUseId: 'd6', message: { to: 'team-lead', summary: 'Fix looks right, starting tests' } });
   start(offset + 11_000, reviewer, tester, 'Run the login tests');
   start(offset + 11_200, reviewer, linter, 'Check code style');
-  login.hook(offset + 12_000, 'PreToolUse', { ...linter, tool: 'Bash', toolUseId: 'd2' });
+  login.hook(offset + 12_000, 'PreToolUse', { ...linter, tool: 'Bash', toolUseId: 'd2', target: 'Run the linter' });
+  login.hook(offset + 12_100, 'PreToolUse', { ...linter, tool: 'Read', toolUseId: 'd7', target: 'eslint.config.js' });
+  login.hook(offset + 12_200, 'PreToolUse', { ...linter, tool: 'Grep', toolUseId: 'd8' });
   login.hook(offset + 13_000, 'PreToolUse', { ...tester, tool: 'Read', toolUseId: 'd3' });
   login.hook(offset + 15_000, 'PostToolUse', { ...tester, tool: 'Read', toolUseId: 'd3' });
-  login.hook(offset + 18_000, 'PreToolUse', { ...tester, tool: 'Bash', toolUseId: 'd4' });
+  login.hook(offset + 18_000, 'PreToolUse', { ...tester, tool: 'Bash', toolUseId: 'd4', target: 'Run the login tests' });
   login.hook(offset + 18_010, 'PermissionRequest', { ...tester, tool: 'Bash' });
   login.hook(offset + DEMO_LENGTH - 2_000, 'SessionEnd');
 
