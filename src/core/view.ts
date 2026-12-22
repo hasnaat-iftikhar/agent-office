@@ -1,5 +1,5 @@
 import { seat, type Seating } from './seats';
-import { CAPACITY, MAIN, TIMING, mainAgent, type Activity, type Agent, type Session, type Status, type World } from './world';
+import { CAPACITY, MAIN, TIMING, mainAgent, type Activity, type Agent, type Moment, type Session, type Status, type World } from './world';
 
 const PRIORITY: readonly Status[] = ['needs-you', 'failed', 'working', 'finished', 'idle'];
 
@@ -242,4 +242,11 @@ function roomPath(session: Session, agent: Agent): string[] {
     owner = session.agents.get(owner)?.parentId;
   }
   return [MAIN, ...path];
+}
+
+/** What happened in a session after moment `after`, oldest first. Words are dropped when names are private. */
+export function moments(world: World, sessionId: string, after = 0): Moment[] {
+  return world.moments
+    .filter((moment) => moment.sessionId === sessionId && moment.id > after)
+    .map(({ text, ...moment }) => (text && !world.privateNames ? { ...moment, text } : moment));
 }

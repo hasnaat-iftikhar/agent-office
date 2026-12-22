@@ -1,4 +1,7 @@
-/** What the desktop shell sends the core. Prompts, commands and tool output never cross this line. */
+/**
+ * What the desktop shell sends the core. Prompts, commands and tool output never cross this line.
+ * Task names, file paths and one-line summaries do, for the speech bubbles.
+ */
 
 export interface ProjectRef {
   /** Path that identifies the project: the git common dir, or the launch folder. */
@@ -42,10 +45,16 @@ export interface HookSignal {
   tool?: string;
   toolUseId?: string;
   /** Set on PreToolUse of the Agent tool. */
-  spawn?: { type?: string; description?: string };
+  spawn?: { type?: string; description?: string; name?: string };
   /** Set on PostToolUse of the Agent tool. */
   spawnedAgentId?: string;
   notification?: string;
+  /** Set on PostToolUse of Read, Write and Edit. */
+  file?: string;
+  /** Set on PreToolUse of SendMessage. */
+  message?: { to: string; summary?: string };
+  /** Set on SubagentStop: the first line of the report. */
+  result?: string;
 }
 
 /** Read from the subagent's .meta.json, which is undocumented and may be absent. */

@@ -94,8 +94,12 @@ fn recorder() -> impl FnMut(&Signal) {
         match &mut signal {
             Signal::Hook(hook) => {
                 hook.title = None;
+                hook.file = None;
+                hook.message = None;
+                hook.result = None;
                 if let Some(spawn) = hook.spawn.as_mut() {
                     spawn.description = None;
+                    spawn.name = None;
                 }
             }
             Signal::Meta(meta) => meta.description = None,

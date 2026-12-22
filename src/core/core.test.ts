@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { crowd, demo } from '../sim/scenarios';
 import { place, Simulation } from '../sim/simulate';
 import type { HookName, HookSignal, Signal } from './signals';
-import { building, office, room, strip, waiting } from './view';
+import { building, moments, office, room, strip, waiting } from './view';
 import { advance, apply, createWorld, MAIN, markSeen, type World } from './world';
 
 const hook = (at: number, event: HookName, extra: Partial<HookSignal> = {}): HookSignal => ({
@@ -237,5 +237,38 @@ describe('recorded from Claude Code 2.1.355', () => {
     const asked = recorded.find((s) => s.kind === 'hook' && s.event === 'PermissionRequest')!;
     expect(waiting(replay(recorded, asked.at + 5_000))[0]).toMatchObject({ project: 'shop-app', agent: 'worker', reason: 'permission' });
     expect(waiting(replay(recorded))).toEqual([]);
+  });
+});
+
+describe('moments between agents', () => {
+  const boss = { agentId: 'boss', agentType: 'boss' };
+  const worker = { agentId: 'w', agentType: 'worker' };
+  const team = () =>
+    running(
+      hook(5_000, 'PreToolUse', { tool: 'Agent', toolUseId: 'c1', spawn: { type: 'boss', description: 'Fix login', name: 'lead' } }),
+      hook(5_010, 'SubagentStart', boss),
+      hook(5_100, 'PreToolUse', { ...boss, tool: 'Agent', toolUseId: 'c2', spawn: { type: 'worker', description: 'Find the bug' } }),
+      hook(5_110, 'SubagentStart', worker),
+      hook(5_200, 'PostToolUse', { ...worker, tool: 'Write', toolUseId: 'w1', file: '/code/app/notes.md' }),
+      hook(5_300, 'PostToolUse', { ...worker, tool: 'Read', toolUseId: 'r0', file: '/code/app/notes.md' }),
+      hook(5_400, 'PostToolUse', { ...boss, tool: 'Read', toolUseId: 'r1', file: '/code/app/notes.md' }),
+      hook(5_500, 'PreToolUse', { ...worker, tool: 'SendMessage', toolUseId: 'm1', message: { to: 'lead', summary: 'Found it' } }),
+      hook(6_000, 'SubagentStop', { ...worker, result: 'The token expires early' }),
+    );
+
+  test('tasks, files, messages and reports go between the right agents', () => {
+    expect(moments(team(), 's1').map((m) => [m.kind, m.from, m.to, m.text])).toEqual([
+      ['task', MAIN, 'boss', 'Fix login'],
+      ['task', 'boss', 'w', 'Find the bug'],
+      ['file', 'w', 'boss', 'notes.md'],
+      ['message', 'w', 'boss', 'Found it'],
+      ['report', 'w', 'boss', 'The token expires early'],
+    ]);
+  });
+
+  test('private names keep the handovers and drop the words', () => {
+    const world = team();
+    world.privateNames = true;
+    expect(moments(world, 's1', 3).map((m) => [m.kind, m.text])).toEqual([['message', undefined], ['report', undefined]]);
   });
 });

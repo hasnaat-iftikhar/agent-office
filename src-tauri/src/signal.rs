@@ -35,6 +35,21 @@ pub struct Hook {
     pub spawned_agent_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notification: Option<String>,
+    /// Path of the file a finished Read, Write or Edit touched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<Message>,
+    /// First line of what a subagent reported back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Message {
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -43,6 +58,9 @@ pub struct Spawn {
     pub agent_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The name other agents can send messages to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -74,6 +92,12 @@ pub struct RosterEntry {
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<String>,
+}
+
+/// Enough for a speech bubble and no more.
+fn first_line(words: &str) -> Option<String> {
+    let line = words.lines().map(str::trim).find(|line| !line.is_empty())?;
+    Some(line.chars().take(80).collect())
 }
 
 pub fn text(value: &Value, key: &str) -> Option<String> {
@@ -109,7 +133,26 @@ impl Hook {
             .map(|input| Spawn {
                 agent_type: text(input, "subagent_type"),
                 description: text(input, "description"),
+                name: text(input, "name"),
             });
+        let input = payload.get("tool_input");
+        let file = input
+            .filter(|_| event == "PostToolUse")
+            .filter(|_| matches!(tool.as_deref(), Some("Read" | "Write" | "Edit")))
+            .and_then(|input| text(input, "file_path"));
+        let message = input
+            .filter(|_| event == "PreToolUse" && tool.as_deref() == Some("SendMessage"))
+            .and_then(|input| {
+                Some(Message {
+                    to: text(input, "to")?,
+                    summary: text(input, "summary")
+                        .or_else(|| text(input, "message"))
+                        .and_then(|words| first_line(&words)),
+                })
+            });
+        let result = text(payload, "last_assistant_message")
+            .filter(|_| event == "SubagentStop")
+            .and_then(|words| first_line(&words));
         Some(Hook {
             at,
             session_id: text(payload, "session_id")?,
@@ -124,6 +167,9 @@ impl Hook {
                 .filter(|_| starts_agent)
                 .and_then(|r| text(r, "agentId")),
             notification: text(payload, "notification_type"),
+            file,
+            message,
+            result,
             tool,
             event,
         })

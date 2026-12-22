@@ -22,6 +22,7 @@ export interface Agent {
   id: string;
   type: string;
   description?: string;
+  name?: string;
   parentId?: string;
   /** The Agent tool call that started it. Confirmed by the meta file or by PostToolUse. */
   spawnId?: string;
@@ -40,6 +41,18 @@ export interface Spawn {
   parentId: string;
   type?: string;
   description?: string;
+  name?: string;
+}
+
+/** Something that passed from one agent to another, to be acted out once. */
+export interface Moment {
+  id: number;
+  at: number;
+  sessionId: string;
+  kind: 'task' | 'report' | 'file' | 'message';
+  from: string;
+  to: string;
+  text?: string;
 }
 
 export interface Session {
@@ -56,6 +69,8 @@ export interface Session {
   spawns: Map<string, Spawn>;
   /** Which call started each agent that has left. A finished agent can be woken up again. */
   origins: Map<string, string>;
+  /** Which agent last wrote each file. */
+  writers: Map<string, string>;
 }
 
 export interface Project {
@@ -75,9 +90,19 @@ export interface World {
   seats: Map<string, Map<string, number>>;
   /** Hides session titles, branches and task descriptions, for screen sharing. */
   privateNames: boolean;
+  /** Oldest first. */
+  moments: Moment[];
+  momentCount: number;
 }
 
-export const createWorld = (now = 0): World => ({ now, projects: new Map(), sessions: new Map(), seats: new Map(), privateNames: false });
+export const createWorld = (now = 0): World => ({ now, projects: new Map(), sessions: new Map(), seats: new Map(), privateNames: false, moments: [], momentCount: 0 });
+
+const MOMENTS_KEPT = 50;
+
+function happened(world: World, moment: Omit<Moment, 'id'>): void {
+  world.moments.push({ ...moment, id: ++world.momentCount });
+  if (world.moments.length > MOMENTS_KEPT) world.moments.shift();
+}
 
 const SEARCH_TOOLS = new Set(['WebSearch', 'WebFetch']);
 const QUESTION_TOOLS = new Map([
@@ -126,6 +151,7 @@ function ensureSession(world: World, id: string, place: Place, startedAt: number
       agents: new Map([[MAIN, newAgent(MAIN, MAIN)]]),
       spawns: new Map(),
       origins: new Map(),
+      writers: new Map(),
     };
     world.sessions.set(id, session);
   }
@@ -188,6 +214,12 @@ function applyHook(world: World, s: HookSignal): void {
       if (s.spawn && s.toolUseId) {
         session.spawns.set(s.toolUseId, { toolUseId: s.toolUseId, parentId: agent.id, ...s.spawn });
       }
+      if (s.message) {
+        const to = addressee(session, s.message.to);
+        if (to && to !== agent.id) {
+          happened(world, { at: s.at, sessionId: session.id, kind: 'message', from: agent.id, to, ...(s.message.summary ? { text: s.message.summary } : {}) });
+        }
+      }
       const question = QUESTION_TOOLS.get(tool);
       if (question) wait(agent, question, s.at);
       else if (agent.status !== 'needs-you') work(agent);
@@ -198,6 +230,7 @@ function applyHook(world: World, s: HookSignal): void {
     case 'PostToolUseFailure': {
       if (s.toolUseId) agent.runningTools.delete(s.toolUseId);
       if (s.spawnedAgentId && s.toolUseId) link(session, s.spawnedAgentId, s.toolUseId);
+      if (s.file && s.event === 'PostToolUse') passFile(world, session, agent.id, s);
       // A parallel tool finishing must not lower a hand raised for another one.
       const stillWaiting = agent.status === 'needs-you' && agent.tool !== undefined && agent.tool !== s.tool;
       if (!stillWaiting) work(agent);
@@ -229,9 +262,15 @@ function applyHook(world: World, s: HookSignal): void {
 
     case 'SubagentStart':
       work(agent);
+      if (agent.parentId) {
+        happened(world, { at: s.at, sessionId: session.id, kind: 'task', from: agent.parentId, to: agent.id, ...(agent.description ? { text: agent.description } : {}) });
+      }
       break;
 
     case 'SubagentStop':
+      if (agent.parentId) {
+        happened(world, { at: s.at, sessionId: session.id, kind: 'report', from: agent.id, to: agent.parentId, ...(s.result ? { text: s.result } : {}) });
+      }
       rest(agent, 'finished');
       agent.leftAt = s.at;
       break;
@@ -244,6 +283,23 @@ function applyHook(world: World, s: HookSignal): void {
       rest(agent, 'failed');
       break;
   }
+}
+
+/** Agents do not hand files to each other. Reading what another one wrote is the closest real thing. */
+function passFile(world: World, session: Session, agentId: string, s: HookSignal): void {
+  const path = s.file!;
+  if (s.tool !== 'Read') {
+    session.writers.set(path, agentId);
+    return;
+  }
+  const writer = session.writers.get(path);
+  if (!writer || writer === agentId) return;
+  happened(world, { at: s.at, sessionId: session.id, kind: 'file', from: writer, to: agentId, text: path.split(/[\\/]/).at(-1)! });
+}
+
+function addressee(session: Session, to: string): string | undefined {
+  if (to === MAIN || to === 'team-lead') return MAIN;
+  return [...session.agents.values()].find((agent) => agent.id === to || agent.name === to)?.id;
 }
 
 function someoneWaits(session: Session): boolean {
@@ -278,6 +334,7 @@ function attach(agent: Agent, spawn: Spawn): void {
   agent.spawnId = spawn.toolUseId;
   agent.parentId = spawn.parentId;
   if (spawn.description) agent.description = spawn.description;
+  if (spawn.name) agent.name = spawn.name;
 }
 
 function link(session: Session, agentId: string, toolUseId: string): void {
