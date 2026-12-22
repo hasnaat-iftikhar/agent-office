@@ -3,6 +3,7 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, Graphics, Rectangle, Text } from 'pixi.js';
 import type { Status } from '../core/world';
 import { chip, icon, loadArt, PIXEL_FONT, Room, ROOM, type Hotspot, type Icon, type Look, type RoomObject } from './pixel';
+import { el } from './dom';
 import { color } from './pose';
 
 /** One lit window: an office, a conversation or an agent's desk. The scene draws all levels from this. */
@@ -246,6 +247,10 @@ export class Scene {
   private readonly wall = new Graphics();
   private readonly windows = new Container();
   private readonly air = new Container();
+  /** An unseen button over each window, so the keyboard and screen readers can use the canvas. */
+  private readonly keys = el('div', { class: 'keys' });
+  /** The window last focused in each place, by grid. */
+  private readonly focused = new Map<string, string>();
   private flights: Flight[] = [];
   private nextStart = 0;
   /** Space on the right covered by the card. The windows move out from under it. */
@@ -260,6 +265,7 @@ export class Scene {
     private readonly clicks: Clicks,
   ) {
     app.stage.addChild(this.wall, this.windows, this.air);
+    host.append(this.keys);
     new ResizeObserver(() => this.redraw()).observe(host);
   }
 
@@ -272,9 +278,46 @@ export class Scene {
   }
 
   show(grid: Grid): void {
-    if (grid.id !== this.grid?.id) this.clear();
+    if (grid.id !== this.grid?.id) {
+      this.clear();
+      this.keys.replaceChildren();
+    }
     this.grid = grid;
     this.redraw();
+  }
+
+  /** Moves the keyboard focus by columns and rows, past empty windows. Without a focused window it goes to the last one used here. */
+  step(across = 0, down = 0): void {
+    const { grid } = this;
+    if (!grid || grid.inside) return;
+    const buttons = [...this.keys.children] as HTMLButtonElement[];
+    const usable = (i: number) => buttons[i] !== undefined && !buttons[i].disabled;
+    let at = buttons.findIndex((button) => button === document.activeElement);
+    if (at < 0) {
+      at = grid.cells.findIndex((cell) => cell && cell.key === this.focused.get(grid.id));
+      buttons[usable(at) ? at : buttons.findIndex((_, i) => usable(i))]?.focus();
+      return;
+    }
+    const row = Math.floor(at / grid.columns);
+    do {
+      at += across + down * grid.columns;
+      if (across !== 0 && Math.floor(at / grid.columns) !== row) return;
+    } while (at >= 0 && at < buttons.length && !usable(at));
+    if (usable(at)) buttons[at]!.focus();
+  }
+
+  private placeKeys(grid: Grid, width: number, height: number): void {
+    const count = grid.inside ? 0 : grid.columns * grid.rows;
+    while (this.keys.children.length > count) this.keys.lastElementChild!.remove();
+    for (let i = 0; i < count; i += 1) {
+      const cell = grid.cells[i];
+      const button = (this.keys.children[i] ?? this.keys.appendChild(el('button'))) as HTMLButtonElement;
+      button.disabled = !cell;
+      button.ariaLabel = cell ? `${cell.title}, ${cell.detail}` : 'Empty';
+      button.onclick = cell ? () => this.clicks.window(cell) : null;
+      button.onfocus = cell ? () => this.focused.set(grid.id, cell.key) : null;
+      Object.assign(button.style, { left: `${(i % grid.columns) * width}px`, top: `${Math.floor(i / grid.columns) * height}px`, width: `${width}px`, height: `${height}px` });
+    }
   }
 
   setInset(pixels: number): void {
@@ -378,6 +421,7 @@ export class Scene {
 
     const width = Math.floor((clientWidth - this.inset) / grid.columns);
     const height = Math.floor(clientHeight / grid.rows);
+    this.placeKeys(grid, width, height);
     const places = Array.from({ length: grid.columns * grid.rows }, (_, i) => ({ cell: grid.cells[i], key: grid.cells[i]?.key ?? `empty ${i}`, i }));
     const present = new Set(places.map((place) => place.key));
     for (const [key, view] of this.cells) {

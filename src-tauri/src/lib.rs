@@ -56,12 +56,16 @@ fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Resizes the widget and keeps all of it on the screen it is on.
+/// Resizes the widget, lets only the open office take the keyboard, and keeps all of it on the screen it is on.
 #[tauri::command]
 fn resize(window: WebviewWindow, width: f64, height: f64, resizable: bool) -> tauri::Result<()> {
     window.set_resizable(true)?;
     window.set_size(LogicalSize::new(width, height))?;
     window.set_resizable(resizable)?;
+    window.set_focusable(resizable)?;
+    if resizable {
+        window.set_focus()?;
+    }
     let (Some(monitor), Ok(at)) = (window.current_monitor()?, window.outer_position()) else {
         return Ok(());
     };

@@ -86,6 +86,8 @@ export class App {
   private lastInside: { key: string; desk: DeskView } | undefined;
   private demoSignals: Signal[] = [];
   private queued = false;
+  /** True while the user moves by keyboard, so the focus follows them into and out of rooms. */
+  private keyboard = false;
 
   private readonly stripView = el('div', { class: 'strip', drag: true });
   private readonly crumbs = el('nav', { class: 'crumbs', drag: true });
@@ -118,7 +120,8 @@ export class App {
       window: (cell) => this.openCell(cell),
       object: (object, id) => this.openObject(object, id),
     });
-    addEventListener('keydown', (event) => event.key === 'Escape' && this.back());
+    addEventListener('keydown', (event) => this.key(event));
+    addEventListener('pointerdown', () => (this.keyboard = false));
 
     if (script) this.play(script);
     else if (!this.settings.setupDone) {
@@ -261,6 +264,33 @@ export class App {
   private openCard(tab: Tab): void {
     this.panel = { kind: 'card', tab };
     this.render();
+  }
+
+  private key(event: KeyboardEvent): void {
+    this.keyboard = true;
+    if (event.key === 'Escape') return this.back();
+    const move = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[event.key];
+    if (!move || this.settings.mode !== 'office' || this.panel?.kind === 'setup') return;
+    if (!this.inside()) {
+      event.preventDefault();
+      this.scene.step(...move);
+    } else if (move[0] !== 0) {
+      event.preventDefault();
+      const buttons = [...this.footer.querySelectorAll('button')];
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      buttons[at < 0 ? 0 : Math.min(Math.max(at + move[0], 0), buttons.length - 1)]?.focus();
+    }
+  }
+
+  /** Redrawing replaces the buttons, so this puts the focus back on the one in the same spot. */
+  private keepFocus(draw: () => void): void {
+    const home = [this.crumbs, this.tools, this.footer, this.panelView].find((each) => each.contains(document.activeElement));
+    const at = home ? [...home.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement) : -1;
+    draw();
+    if (home && at >= 0) home.querySelectorAll('button')[at]?.focus({ preventScroll: true });
+    if (!this.keyboard || this.panel?.kind === 'setup' || (document.activeElement && document.activeElement !== document.body)) return;
+    if (this.inside()) this.footer.querySelector('button')?.focus();
+    else this.scene.step();
   }
 
   /** Escape closes the card, then steps out one level. */
@@ -414,6 +444,13 @@ export class App {
     )
       return;
 
+    this.keepFocus(() => this.drawChrome(crumbs, overflow, waits, items, isEmpty, project, inside));
+  }
+
+  private drawChrome(
+    crumbs: [string, () => void][], overflow: { label: string; status: Status } | undefined, waits: WaitingView[], items: ListItem[],
+    isEmpty: boolean, project: string | undefined, inside: { desk: DeskView; gone: boolean } | undefined,
+  ): void {
     this.crumbs.replaceChildren(
       ...crumbs.flatMap(([label, open], i) => [...(i > 0 ? [el('span', {}, '>')] : []), el('button', { title: label, onClick: open }, label)]),
     );
