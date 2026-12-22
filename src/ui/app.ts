@@ -377,7 +377,7 @@ export class App {
       }
     }
     if (this.panel?.kind === 'card' && !(this.place.level === 'room' && this.place.desk)) this.panel = undefined;
-    if (this.place.level === 'office') {
+    if (this.place.level !== 'building') {
       const project = this.world.projects.get(this.place.project);
       if (!project || project.hidden) this.place = { level: 'building' };
     }
