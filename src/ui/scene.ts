@@ -67,23 +67,8 @@ const DARK = 0x191823;
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const FRAME = 1000 / 30;
 
-/** Turns floor coordinates into screen coordinates, seen from above at an angle. */
-const iso = (x: number, y: number, z = 0) => ({ x: (x - y) * 0.866, y: (x + y) * 0.5 - z });
-
-function slab(g: Graphics, x: number, y: number, w: number, d: number, h: number, z: number, top: number, left: number, right: number): void {
-  const face = (points: [number, number, number][], fill: number) => {
-    g.poly(points.flatMap(([px, py, pz]) => Object.values(iso(px, py, pz)))).fill(fill);
-  };
-  face([[x, y, z + h], [x + w, y, z + h], [x + w, y + d, z + h], [x, y + d, z + h]], top);
-  face([[x, y + d, z + h], [x + w, y + d, z + h], [x + w, y + d, z], [x, y + d, z]], left);
-  face([[x + w, y, z + h], [x + w, y + d, z + h], [x + w, y + d, z], [x + w, y, z]], right);
-}
-
-const FIGURE_SPOTS: Record<Cell['kind'], [number, number][]> = {
-  office: [[-20, 14], [16, -18], [22, 20], [-22, -22]],
-  area: [[-14, 16], [18, -16], [22, 22], [-20, -20]],
-  desk: [[-15, -15]],
-};
+/** The room card on office and team cells, in art units. Figures stand along its lower edge. */
+const CARD = { x: -56, y: -58, width: 112, height: 84 };
 
 function hand(): Graphics {
   const g = new Graphics();
@@ -155,14 +140,7 @@ class CellView {
     const h = cell.tint;
     const s = cell.dark ? 0.05 : 0.3;
     const l = cell.dark ? 0.2 : 0.62;
-    const g = new Graphics();
-    const half = 36;
-    if (cell.kind !== 'desk') slab(g, -half, -half, half * 2, half * 2, 5, -5, color(h, s, l), color(h, s, l * 0.7), color(h, s, l * 0.55));
-    if (cell.kind === 'office') {
-      slab(g, -half, -half, half * 2, 3, 30, 0, color(h, s, l * 1.15), color(h, s, l * 0.95), color(h, s, l * 0.7));
-      slab(g, -half, -half + 3, 3, half * 2 - 3, 30, 0, color(h, s, l * 1.15), color(h, s, l * 0.85), color(h, s, l * 0.8));
-    }
-    this.art.addChild(g);
+    if (cell.kind !== 'desk') this.art.addChild(this.card(cell, color(h, s, l)));
 
     this.rigs = cell.figures.map((figure) => {
       const rig = paintedRig(figure.type, cell.kind === 'desk');
@@ -170,7 +148,7 @@ class CellView {
       return rig;
     });
     const placed = this.rigs.map((rig, i) => {
-      const spot = cell.kind === 'desk' ? { x: 0, y: this.floor } : iso(...FIGURE_SPOTS[cell.kind][i]!);
+      const spot = cell.kind === 'desk' ? { x: 0, y: this.floor } : { x: (i - (cell.figures.length - 1) / 2) * 27, y: CARD.y + CARD.height + 8 };
       rig.view.position.set(spot.x, spot.y);
       rig.view.scale.set((cell.kind === 'desk' ? 150 : 58) / PAINTED_HEIGHT);
       if (cell.dark) rig.view.alpha = 0.45;
@@ -196,6 +174,22 @@ class CellView {
 
     if (cell.count !== undefined) this.art.addChild(this.pill(`×${cell.count}`, -48, -52, 0x6b4bb8));
     if (cell.team) this.art.addChild(this.pill(`team ${cell.team}`, 30, 40, 0x8a5a12));
+  }
+
+  /** A small window into the painted room, framed in the project's colour. */
+  private card(cell: Cell, frame: number): Container {
+    const box = new Container();
+    const room = new Sprite(texture('room'));
+    room.scale.set(Math.max(CARD.width / room.texture.width, CARD.height / room.texture.height));
+    room.position.set(CARD.x, CARD.y);
+    const mask = new Graphics().roundRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).fill(0xffffff);
+    room.mask = mask;
+    box.addChild(room, mask, new Graphics().roundRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).stroke({ color: frame, width: 3 }));
+    if (cell.dark) {
+      room.alpha = 0.35;
+      box.addChild(new Graphics().roundRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).fill({ color: 0x0b0a14, alpha: 0.55 }));
+    }
+    return box;
   }
 
   private pill(words: string, x: number, y: number, fill: number): Container {
