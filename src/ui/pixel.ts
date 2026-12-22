@@ -1,4 +1,4 @@
-import { Assets, Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, Texture } from 'pixi.js';
 import { MAIN, type Status } from '../core/world';
 import { hue, type Pose } from './pose';
 
@@ -14,13 +14,16 @@ export const PIXEL_FONT = '"Jersey 15", ui-monospace, monospace';
 export async function loadArt(): Promise<void> {
   await Promise.all([
     ...Object.entries(urls).map(async ([path, url]) => {
-      const image = await Assets.load<Texture>(url);
+      // Not Pixi's loader: it fetches, and the desktop app's security policy blocks that.
+      const image = new Image();
+      image.src = url;
+      await image.decode();
       const canvas = document.createElement('canvas');
       canvas.width = image.width * UPSCALE;
       canvas.height = image.height * UPSCALE;
       const context = canvas.getContext('2d')!;
       context.imageSmoothingEnabled = false;
-      context.drawImage(image.source.resource as CanvasImageSource, 0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const texture = Texture.from(canvas);
       texture.source.scaleMode = 'linear';
       textures.set(path.slice('./art/'.length, -'.png'.length), texture);

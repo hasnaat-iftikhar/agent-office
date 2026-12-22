@@ -278,7 +278,9 @@ function applyHook(world: World, s: HookSignal): void {
       if (s.task) changeTask(session, agent, s.task);
       // A parallel tool finishing must not lower a hand raised for another one.
       const stillWaiting = agent.status === 'needs-you' && agent.tool !== undefined && agent.tool !== s.tool;
-      if (!stillWaiting) work(agent);
+      // Claude Code can report the last tool after the agent has stopped. That must not bring it back to work.
+      const late = !call && (agent.leftAt !== undefined || agent.status === 'finished' || agent.status === 'failed');
+      if (!stillWaiting && !late) work(agent);
       break;
     }
 

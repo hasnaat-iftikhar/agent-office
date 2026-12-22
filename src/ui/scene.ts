@@ -280,6 +280,7 @@ export class Scene {
   show(grid: Grid): void {
     if (grid.id !== this.grid?.id) {
       this.clear();
+      this.land();
       this.keys.replaceChildren();
     }
     this.grid = grid;
@@ -394,6 +395,11 @@ export class Scene {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.grid = undefined;
+    this.land();
+  }
+
+  /** Drops everything in the air. */
+  private land(): void {
     this.air.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.flights = [];
     this.nextStart = 0;
