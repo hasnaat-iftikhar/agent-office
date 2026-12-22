@@ -633,7 +633,9 @@ export class App {
       fresh.flatMap((moment) => {
         const from = deskOf(moment.from);
         const to = deskOf(moment.to);
-        return from && to && from !== to ? [{ from, to, kind: moment.kind, ...(moment.text ? { text: moment.text } : {}) }] : [];
+        // The full first line of a report is in the Status tab. Over a head it is just noise.
+        const words = moment.kind === 'report' ? 'Done' : moment.text;
+        return from && to && from !== to ? [{ from, to, kind: moment.kind, ...(words ? { text: words } : {}) }] : [];
       }),
     );
   }

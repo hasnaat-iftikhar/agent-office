@@ -175,7 +175,25 @@ pub struct RosterEntry {
 /// Enough for a speech bubble and no more.
 fn first_line(words: &str) -> Option<String> {
     let line = words.lines().map(str::trim).find(|line| !line.is_empty())?;
-    Some(line.chars().take(80).collect())
+    let plain: Vec<String> = line
+        .trim_start_matches(['#', '-', '*', ' '])
+        .split_whitespace()
+        .map(plain_word)
+        .collect();
+    Some(plain.join(" ").chars().take(80).collect())
+}
+
+/// Drops markdown marks, and all but the last part of a full path.
+fn plain_word(word: &str) -> String {
+    let word = word.replace(['`', '*'], "");
+    let start = word.find(|c: char| !matches!(c, '(' | '[' | '"' | '\'')).unwrap_or(0);
+    let (open, rest) = word.split_at(start);
+    let full = rest.starts_with(['/', '~']) || rest.get(1..3) == Some(":\\");
+    let name = rest.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next();
+    match name.filter(|name| full && !name.is_empty()) {
+        Some(name) => format!("{open}{name}"),
+        None => word,
+    }
 }
 
 pub fn text(value: &Value, key: &str) -> Option<String> {
