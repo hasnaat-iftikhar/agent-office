@@ -38,6 +38,7 @@ const TICK = 250;
 
 const waitingKey = (view: WaitingView) => `${view.sessionId}/${view.agentId}/${view.since}`;
 const icon = (status: Status) => el('span', { status }, el('i', { class: 'dot' }, MARKS[status][0]));
+const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 const pose = (each: { status: Status; activity: Activity }): Pose => (each.status === 'working' ? each.activity : each.status);
 const sessionPose = (view: SessionView): Pose => (view.status === 'working' ? 'tool' : view.status);
@@ -310,10 +311,12 @@ export class App {
           },
         },
         el('i', {}, mark),
-        i < 2 ? `${counts[status]} ${label}` : `${counts[status]}`,
+        `${counts[status]}`,
+        // The raised hand says enough, and a third word does not fit.
+        status !== 'needs-you' && i < 2 && el('span', {}, capital(label)),
       );
     };
-    // Three counts fit, the last one without its word. The most important ones win.
+    // Three counts fit. The most important ones win.
     const shown = (['needs-you', 'failed', 'working', 'finished', 'idle'] as const).filter((status) => counts[status] > 0).slice(0, 3);
     this.stripView.replaceChildren(
       el('span', { class: 'grip', drag: true, title: 'Drag to move' }),
@@ -340,11 +343,11 @@ export class App {
       return;
 
     this.crumbs.replaceChildren(
-      ...crumbs.flatMap(([label, open], i) => [...(i > 0 ? [el('span', {}, '›')] : []), el('button', { title: label, onClick: open }, label)]),
+      ...crumbs.flatMap(([label, open], i) => [...(i > 0 ? [el('span', {}, '>')] : []), el('button', { title: label, onClick: open }, label)]),
     );
     this.tools.replaceChildren(
       ...(waits[0] ? [el('button', { class: 'needs', onClick: () => this.jump(waits[0]!) }, `${waits.length} ${waits.length > 1 ? 'need' : 'needs'} you`)] : []),
-      el('button', { title: 'Shrink to the strip', onClick: () => this.setMode('strip') }, '▁'),
+      el('button', { class: 'minimize', title: 'Shrink to the strip', onClick: () => this.setMode('strip') }, '–'),
     );
     this.empty.hidden = !isEmpty;
     this.empty.textContent = this.place.level === 'building' ? 'Nobody is in. Start a Claude Code conversation and its office opens here.' : 'Nobody is in this room right now.';

@@ -35,12 +35,13 @@ export interface Grid {
 }
 
 const STATUS: Record<Status, { fill: number; mark: string }> = {
-  'needs-you': { fill: 0xffb020, mark: '!' },
+  'needs-you': { fill: 0xffb020, mark: '' },
   failed: { fill: 0xe5484d, mark: '×' },
-  working: { fill: 0x3e8bff, mark: '…' },
+  working: { fill: 0x3e8bff, mark: '•••' },
   finished: { fill: 0x30a46c, mark: '✓' },
-  idle: { fill: 0x8b90a3, mark: '–' },
+  idle: { fill: 0x6a6780, mark: '' },
 };
+const DARK = 0x191823;
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const FRAME = 1000 / 30;
@@ -63,11 +64,18 @@ const FIGURE_SPOTS: Record<Cell['kind'], [number, number][]> = {
   desk: [[-15, -15]],
 };
 
+function hand(): Graphics {
+  const g = new Graphics();
+  for (const [x, y] of [[-4.5, -6], [-1.7, -7.5], [1.1, -7], [3.9, -5]] as const) g.roundRect(x, y, 2.3, 9, 1.1);
+  return g.roundRect(-4.5, -1, 10.7, 8, 4).roundRect(-7, -0.5, 3.5, 5, 1.7).fill(0x2a1a00);
+}
+
 class CellView {
   readonly view = new Container();
   private readonly art = new Container();
   private readonly title = new Text({ style: { fontFamily: FONT, fontSize: 12.5, fontWeight: '600', fill: 0xffffff } });
-  private readonly detail = new Text({ style: { fontFamily: FONT, fontSize: 11, fill: 0xb9bfd3 } });
+  private readonly detail = new Text({ style: { fontFamily: FONT, fontSize: 11, fill: 0xbdb8d0 } });
+  private readonly tag = new Graphics();
   private readonly halo = new Graphics();
   private rigs: Rig[] = [];
   private badge: Container | undefined;
@@ -77,7 +85,7 @@ class CellView {
   constructor(onOpen: (cell: Cell) => void) {
     this.title.anchor.set(0.5, 0);
     this.detail.anchor.set(0.5, 0);
-    this.view.addChild(this.halo, this.art, this.title, this.detail);
+    this.view.addChild(this.halo, this.art, this.tag, this.title, this.detail);
     this.view.eventMode = 'static';
     this.view.on('pointertap', () => this.cell && onOpen(this.cell));
     this.view.on('pointerover', () => (this.halo.alpha = 1));
@@ -96,11 +104,13 @@ class CellView {
     this.halo.alpha = waits ? 1 : 0;
     this.view.cursor = 'pointer';
 
-    this.fit(this.title, cell.title, width - 16);
+    this.fit(this.title, cell.title, width - 32);
     this.fit(this.detail, cell.detail, width - 16);
-    this.title.position.set(width / 2, height - 38);
-    this.detail.position.set(width / 2, height - 22);
+    this.title.position.set(width / 2, height - 40);
+    this.detail.position.set(width / 2, height - 19);
     this.title.alpha = cell.dark ? 0.6 : 1;
+    const pill = this.title.width + 20;
+    this.tag.clear().roundRect((width - pill) / 2, height - 43, pill, 21, 10.5).fill({ color: DARK, alpha: 0.92 }).stroke({ color: waits ? 0xffb020 : 0x4a465e, width: 1 });
 
     this.art.removeChildren().forEach((child) => child.destroy({ children: true }));
     const scale = Math.min((width - 16) / 125, (height - 50) / 112);
@@ -146,15 +156,22 @@ class CellView {
 
     const { fill, mark } = STATUS[cell.status];
     this.badge = new Container();
-    this.badge.addChild(new Graphics().circle(0, 0, 10).fill(fill).stroke({ color: 0x1b2031, width: 2 }));
-    const sign = new Text({ text: mark, style: { fontFamily: FONT, fontSize: 13, fontWeight: '700', fill: cell.status === 'needs-you' ? 0x1b2031 : 0xffffff } });
-    sign.anchor.set(0.5);
-    this.badge.addChild(sign);
+    const square = new Graphics();
+    if (cell.status === 'needs-you') square.roundRect(-15, -15, 30, 30, 10).fill({ color: fill, alpha: 0.3 });
+    square.roundRect(-11, -11, 22, 22, 7).fill(fill).stroke({ color: DARK, width: 2 });
+    this.badge.addChild(square);
+    if (cell.status === 'needs-you') this.badge.addChild(hand());
+    else if (cell.status === 'idle') this.badge.addChild(new Graphics().circle(0, 0, 5.5).fill(0xffffff).circle(3, -2.5, 4.5).fill(fill));
+    else {
+      const sign = new Text({ text: mark, style: { fontFamily: FONT, fontSize: cell.status === 'working' ? 9 : 13, fontWeight: '700', fill: 0xffffff } });
+      sign.anchor.set(0.5);
+      this.badge.addChild(sign);
+    }
     this.badge.position.set(48, -52);
     if (!cell.dark) this.art.addChild(this.badge);
 
-    if (cell.count !== undefined) this.art.addChild(this.pill(`×${cell.count}`, -48, -52, 0x39415a));
-    if (cell.team) this.art.addChild(this.pill(`team ${cell.team}`, 30, 40, 0x2c6b57));
+    if (cell.count !== undefined) this.art.addChild(this.pill(`×${cell.count}`, -48, -52, 0x6b4bb8));
+    if (cell.team) this.art.addChild(this.pill(`team ${cell.team}`, 30, 40, 0x8a5a12));
   }
 
   private desk(cell: Cell): Graphics {
@@ -171,7 +188,7 @@ class CellView {
     const box = new Container();
     const text = new Text({ text: words, style: { fontFamily: FONT, fontSize: 11, fontWeight: '700', fill: 0xffffff } });
     text.anchor.set(0.5);
-    box.addChild(new Graphics().roundRect(-text.width / 2 - 6, -9, text.width + 12, 18, 9).fill(fill).stroke({ color: 0x1b2031, width: 2 }), text);
+    box.addChild(new Graphics().roundRect(-text.width / 2 - 6, -9, text.width + 12, 18, 9).fill(fill).stroke({ color: DARK, width: 2 }), text);
     box.position.set(x, y);
     return box;
   }
