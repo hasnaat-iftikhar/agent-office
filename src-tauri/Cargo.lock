@@ -13,6 +13,8 @@ name = "agent-office"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "tauri",
@@ -22,6 +24,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "tiny_http",
+ "windows",
 ]
 
 [[package]]

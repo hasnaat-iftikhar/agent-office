@@ -2,6 +2,7 @@ mod place;
 mod roster;
 mod server;
 mod settings;
+mod shape;
 mod signal;
 
 use serde_json::Value;
@@ -59,8 +60,14 @@ fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
 /// Resizes the widget, lets only the open office take the keyboard, and keeps all of it on the screen it is on.
 #[tauri::command]
 fn resize(window: WebviewWindow, width: f64, height: f64, resizable: bool) -> tauri::Result<()> {
+    let size = if resizable {
+        shape::fit(width, height)
+    } else {
+        LogicalSize::new(width, height)
+    };
     window.set_resizable(true)?;
-    window.set_size(LogicalSize::new(width, height))?;
+    shape::lock(&window, resizable)?;
+    window.set_size(size)?;
     window.set_resizable(resizable)?;
     window.set_focusable(resizable)?;
     if resizable {
@@ -69,7 +76,7 @@ fn resize(window: WebviewWindow, width: f64, height: f64, resizable: bool) -> ta
     let (Some(monitor), Ok(at)) = (window.current_monitor()?, window.outer_position()) else {
         return Ok(());
     };
-    let size = LogicalSize::new(width, height).to_physical::<i32>(monitor.scale_factor());
+    let size = size.to_physical::<i32>(monitor.scale_factor());
     let (origin, area) = (monitor.position(), monitor.size());
     let x =
         at.x.min(origin.x + area.width as i32 - size.width)
@@ -185,6 +192,10 @@ pub fn run() {
             let token = store.settings.token.clone();
             app.manage(Mutex::new(store));
             tray(app.handle())?;
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                shape::watch(&window)?;
+            }
             // Another app may own the shortcut. The widget works without it.
             if let Err(error) = app.global_shortcut().register(SWITCH_SHORTCUT) {
                 eprintln!("shortcut {SWITCH_SHORTCUT} is taken: {error}");
