@@ -21,6 +21,8 @@ export interface Task {
   /** Agents it starts together after its steps. */
   team?: Task[];
   background?: boolean;
+  /** The one-line report it hands back when it stops. */
+  result?: string;
 }
 
 export interface Truth {
@@ -92,7 +94,7 @@ export class Simulation {
         this.signals.push({ kind: 'meta', at: born + this.between(10, 45), sessionId: session.id, agentId: childId, toolUseId });
       }
       const end = this.run(session, childId, child, born + 50);
-      session.hook(end, 'SubagentStop', { agentId: childId, agentType: child.type });
+      session.hook(end, 'SubagentStop', { agentId: childId, agentType: child.type, ...(child.result ? { result: child.result } : {}) });
       const reported = child.background ? born + 2 : end + this.between(4, 25);
       session.hook(reported, 'PostToolUse', { ...who, tool: 'Agent', toolUseId, spawnedAgentId: childId });
       return child.background ? reported : end + 30;

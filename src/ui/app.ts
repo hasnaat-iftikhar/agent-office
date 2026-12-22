@@ -1,6 +1,6 @@
 import type { Shell, UiSettings } from '../shell';
 import type { Signal } from '../core/signals';
-import { building, office, projectTint, room, strip, waiting, type SessionView, type WaitingView } from '../core/view';
+import { building, moments, office, projectTint, room, strip, waiting, type SessionView, type WaitingView } from '../core/view';
 import { advance, apply, createWorld, MAIN, markSeen, type Activity, type Status, type World } from '../core/world';
 import { demo } from '../sim/scenarios';
 import { el } from './dom';
@@ -52,6 +52,8 @@ export class App {
   private readonly real = createWorld();
   private world: World;
   private place: Place = { level: 'building' };
+  /** The last moment shown, so each handoff plays once. */
+  private shownMoment = 0;
   /** True until the user picks a place. While true, a single project skips the building. */
   private follow = true;
   private panel: Panel | undefined;
@@ -328,6 +330,7 @@ export class App {
     this.settle();
     const { grid, crumbs, overflow } = this.level();
     this.scene.show(grid);
+    this.playMoments();
 
     const waits = waiting(this.world);
     const items = this.panel?.kind === 'list' ? this.panel.items() : [];
@@ -409,6 +412,22 @@ export class App {
         el('div', { class: 'row' }, close, el('button', { class: 'primary', onClick: () => void copy() }, panel.copied ? 'Copy again' : 'Copy hooks')),
       );
     }
+  }
+
+  private playMoments(): void {
+    const place = this.place;
+    const fresh = place.level === 'room' ? moments(this.world, place.session, this.shownMoment) : [];
+    this.shownMoment = this.world.momentCount;
+    if (place.level !== 'room' || fresh.length === 0) return;
+    const desks = room(this.world, place.session, place.path.at(-1)).seated;
+    const deskOf = (id: string) => desks.find((desk) => desk?.members.some((member) => member.id === id))?.key;
+    this.scene.play(
+      fresh.flatMap((moment) => {
+        const from = deskOf(moment.from);
+        const to = deskOf(moment.to);
+        return from && to && from !== to ? [{ from, to, kind: moment.kind, ...(moment.text ? { text: moment.text } : {}) }] : [];
+      }),
+    );
   }
 
   private level(): { grid: Grid; crumbs: [string, () => void][]; overflow?: { label: string; status: Status } } {

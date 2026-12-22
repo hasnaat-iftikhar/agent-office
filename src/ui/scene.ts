@@ -1,8 +1,9 @@
 // The desktop shell forbids generated code, which Pixi uses by default.
 import 'pixi.js/unsafe-eval';
-import { Application, Container, Graphics, Text } from 'pixi.js';
+import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
 import type { Status } from '../core/world';
-import { boxRig, color, type Pose, type Rig } from './rig';
+import { loadArt, paintedRig, PAINTED_HEIGHT, texture } from './painted';
+import { color, type Pose, type Rig } from './rig';
 
 export interface Figure {
   type: string;
@@ -24,6 +25,26 @@ export interface Cell {
   count?: number;
   /** Agents below this one. Lights up the monitor. */
   team?: number;
+}
+
+/** Something passing between two desks: a task, a report, a file or a message. */
+export interface Pass {
+  from: string;
+  to: string;
+  kind: 'task' | 'report' | 'file' | 'message';
+  text?: string;
+}
+
+const PASS_ICON: Record<Pass['kind'], string> = { task: '📋', report: '📄', file: '📁', message: '💬' };
+const FLIGHT = 1.4;
+const SPEECH = 3.2;
+
+interface Flight {
+  start: number;
+  token: Container;
+  bubble: Container;
+  from: { x: number; y: number };
+  to: { x: number; y: number };
 }
 
 export interface Grid {
@@ -81,6 +102,8 @@ class CellView {
   private badge: Container | undefined;
   private drawn = '';
   private cell: Cell | undefined;
+  /** Where the floor under a desk sits, in art units, so desks stand just above the name tag. */
+  private floor = 44;
 
   constructor(onOpen: (cell: Cell) => void) {
     this.title.anchor.set(0.5, 0);
@@ -116,6 +139,7 @@ class CellView {
     const scale = Math.min((width - 16) / 125, (height - 50) / 112);
     this.art.scale.set(scale);
     this.art.position.set(width / 2, 10 + 68 * scale);
+    this.floor = Math.min((height - 46 - 10) / scale - 68, 70);
     this.draw(cell);
   }
 
@@ -133,7 +157,7 @@ class CellView {
     const l = cell.dark ? 0.2 : 0.62;
     const g = new Graphics();
     const half = 36;
-    slab(g, -half, -half, half * 2, half * 2, 5, -5, color(h, s, l), color(h, s, l * 0.7), color(h, s, l * 0.55));
+    if (cell.kind !== 'desk') slab(g, -half, -half, half * 2, half * 2, 5, -5, color(h, s, l), color(h, s, l * 0.7), color(h, s, l * 0.55));
     if (cell.kind === 'office') {
       slab(g, -half, -half, half * 2, 3, 30, 0, color(h, s, l * 1.15), color(h, s, l * 0.95), color(h, s, l * 0.7));
       slab(g, -half, -half + 3, 3, half * 2 - 3, 30, 0, color(h, s, l * 1.15), color(h, s, l * 0.85), color(h, s, l * 0.8));
@@ -141,18 +165,18 @@ class CellView {
     this.art.addChild(g);
 
     this.rigs = cell.figures.map((figure) => {
-      const rig = boxRig(figure.type);
+      const rig = paintedRig(figure.type, cell.kind === 'desk');
       rig.pose(figure.pose);
       return rig;
     });
     const placed = this.rigs.map((rig, i) => {
-      const spot = iso(...FIGURE_SPOTS[cell.kind][i]!);
+      const spot = cell.kind === 'desk' ? { x: 0, y: this.floor } : iso(...FIGURE_SPOTS[cell.kind][i]!);
       rig.view.position.set(spot.x, spot.y);
-      rig.view.scale.set(cell.kind === 'desk' ? 1.25 : 0.85);
+      rig.view.scale.set((cell.kind === 'desk' ? 150 : 58) / PAINTED_HEIGHT);
+      if (cell.dark) rig.view.alpha = 0.45;
       return rig.view;
     });
     this.art.addChild(...placed.sort((a, b) => a.y - b.y));
-    if (cell.kind === 'desk') this.art.addChild(this.desk(cell));
 
     const { fill, mark } = STATUS[cell.status];
     this.badge = new Container();
@@ -174,16 +198,6 @@ class CellView {
     if (cell.team) this.art.addChild(this.pill(`team ${cell.team}`, 30, 40, 0x8a5a12));
   }
 
-  private desk(cell: Cell): Graphics {
-    const g = new Graphics();
-    slab(g, -14, 2, 40, 18, 3, 14, 0xc79a6b, 0x9c7449, 0x835f3a);
-    slab(g, -12, 4, 3, 14, 14, 0, 0x835f3a, 0x835f3a, 0x6d4e2e);
-    slab(g, 21, 4, 3, 14, 14, 0, 0x835f3a, 0x835f3a, 0x6d4e2e);
-    const lit = cell.team ? 0x7ef0c5 : cell.figures[0]?.pose === 'tool' ? 0x8fc7ff : cell.status === 'failed' ? 0xe5484d : 0x2a3048;
-    slab(g, -2, 9, 18, 2.5, 13, 18, 0x4a5270, lit, 0x31384f);
-    return g;
-  }
-
   private pill(words: string, x: number, y: number, fill: number): Container {
     const box = new Container();
     const text = new Text({ text: words, style: { fontFamily: FONT, fontSize: 11, fontWeight: '700', fill: 0xffffff } });
@@ -201,6 +215,9 @@ class CellView {
 
 export class Scene {
   private readonly cells = new Map<string, CellView>();
+  private readonly room = new Sprite();
+  private readonly air = new Container();
+  private flights: Flight[] = [];
   private grid: Grid | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -210,11 +227,15 @@ export class Scene {
     private readonly host: HTMLElement,
     private readonly onOpen: (cell: Cell) => void,
   ) {
+    this.room.texture = texture('room');
+    app.stage.addChild(this.room);
+    app.stage.addChild(this.air);
     new ResizeObserver(() => this.redraw()).observe(host);
   }
 
   static async create(host: HTMLElement, onOpen: (cell: Cell) => void): Promise<Scene> {
     const app = new Application();
+    await loadArt();
     await app.init({ backgroundAlpha: 0, antialias: true, resolution: devicePixelRatio, autoDensity: true, autoStart: false, sharedTicker: false });
     host.append(app.canvas);
     return new Scene(app, host, onOpen);
@@ -229,11 +250,76 @@ export class Scene {
     this.redraw();
   }
 
+  /** Shows each pass as a bubble over the sender and a token flying to the receiver. */
+  play(passes: Pass[]): void {
+    const grid = this.grid;
+    if (!grid) return;
+    const width = this.host.clientWidth / grid.columns;
+    const height = this.host.clientHeight / grid.rows;
+    const spot = (key: string) => {
+      const i = grid.cells.findIndex((cell) => cell?.key === key);
+      return i < 0 ? undefined : { x: ((i % grid.columns) + 0.5) * width, y: Math.floor(i / grid.columns) * height + height * 0.42 };
+    };
+    for (const pass of passes.slice(-4)) {
+      const from = spot(pass.from);
+      const to = spot(pass.to);
+      if (!from || !to) continue;
+      const token = new Container();
+      const icon = new Text({ text: PASS_ICON[pass.kind], style: { fontSize: 22 } });
+      icon.anchor.set(0.5);
+      token.addChild(new Graphics().circle(0, 0, 17).fill({ color: 0xffffff, alpha: 0.95 }).stroke({ color: DARK, width: 2 }), icon);
+      const bubble = new Container();
+      const words = new Text({
+        text: pass.text ?? { task: 'New task', report: 'Done, here you go', file: 'Passing a file', message: 'Message' }[pass.kind],
+        style: { fontFamily: FONT, fontSize: 12, fontWeight: '600', fill: DARK, wordWrap: true, wordWrapWidth: Math.max(110, width - 30) },
+      });
+      words.anchor.set(0.5, 1);
+      const w = words.width + 18;
+      const h = words.height + 12;
+      bubble.addChild(
+        new Graphics().roundRect(-w / 2, -h - 6, w, h, 10).fill(0xfffaf0).poly([-7, -7, 7, -7, 0, 2]).fill(0xfffaf0).stroke({ color: DARK, width: 1.5, alpha: 0.3 }),
+        words,
+      );
+      words.y = -12;
+      bubble.position.set(Math.min(Math.max(from.x, w / 2 + 4), this.host.clientWidth - w / 2 - 4), Math.max(from.y - height * 0.22, h + 10));
+      this.air.addChild(token, bubble);
+      this.flights.push({ start: performance.now() / 1000 + this.flights.length * 0.5, token, bubble, from, to });
+    }
+    if (this.timer === undefined) this.frame();
+  }
+
+  private fly(time: number): void {
+    this.flights = this.flights.filter((flight) => {
+      const age = time - flight.start;
+      const done = age > Math.max(FLIGHT, SPEECH) + 0.4;
+      if (done) {
+        flight.token.destroy({ children: true });
+        flight.bubble.destroy({ children: true });
+        return false;
+      }
+      const pop = Math.min(1, Math.max(0, age) * 5);
+      flight.bubble.alpha = age < 0 ? 0 : Math.min(1, (SPEECH + 0.4 - age) * 3);
+      flight.bubble.scale.set(0.6 + 0.4 * pop);
+      const t = Math.min(1, Math.max(0, age / FLIGHT));
+      const ease = t * t * (3 - 2 * t);
+      flight.token.visible = age >= 0 && age < FLIGHT + 0.4;
+      flight.token.position.set(
+        flight.from.x + (flight.to.x - flight.from.x) * ease,
+        flight.from.y + (flight.to.y - flight.from.y) * ease - Math.sin(Math.PI * t) * 60,
+      );
+      flight.token.scale.set(t >= 1 ? Math.max(0, 1 - (age - FLIGHT) * 2.5) : 1);
+      flight.token.rotation = Math.sin(Math.PI * t) * 0.3;
+      return true;
+    });
+  }
+
   /** Stops drawing. Used while only the strip is visible. */
   pause(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.grid = undefined;
+    this.air.removeChildren().forEach((child) => child.destroy({ children: true }));
+    this.flights = [];
   }
 
   private redraw(): void {
@@ -243,6 +329,10 @@ export class Scene {
     if (this.app.renderer.width !== clientWidth * devicePixelRatio || this.app.renderer.height !== clientHeight * devicePixelRatio) {
       this.app.renderer.resize(clientWidth, clientHeight);
     }
+    this.room.visible = grid.cells.some((cell) => cell?.kind === 'desk');
+    const cover = Math.max(clientWidth / this.room.texture.width, clientHeight / this.room.texture.height);
+    this.room.scale.set(cover);
+    this.room.position.set((clientWidth - this.room.texture.width * cover) / 2, clientHeight - this.room.texture.height * cover);
     const width = clientWidth / grid.columns;
     const height = clientHeight / grid.rows;
     const present = new Set(grid.cells.map((cell) => cell?.key));
@@ -257,7 +347,7 @@ export class Scene {
       if (!view) {
         view = new CellView(this.onOpen);
         this.cells.set(cell.key, view);
-        this.app.stage.addChild(view.view);
+        this.app.stage.addChildAt(view.view, this.app.stage.getChildIndex(this.air));
       }
       view.view.position.set((i % grid.columns) * width, Math.floor(i / grid.columns) * height);
       view.update(cell, width, height);
@@ -269,9 +359,11 @@ export class Scene {
     this.timer = undefined;
     const time = this.still.matches ? 0 : performance.now() / 1000;
     for (const view of this.cells.values()) view.move(time);
+    this.fly(performance.now() / 1000);
     this.app.render();
     const moving = this.grid?.cells.some((cell) => cell && !cell.dark && cell.figures.length > 0);
     const busy = this.grid?.cells.some((cell) => cell && cell.status !== 'idle' && cell.status !== 'finished');
-    if (moving && !this.still.matches) this.timer = setTimeout(() => this.frame(), busy ? FRAME : FRAME * 4);
+    if (this.flights.length > 0) this.timer = setTimeout(() => this.frame(), FRAME);
+    else if (moving && !this.still.matches) this.timer = setTimeout(() => this.frame(), busy ? FRAME : FRAME * 4);
   }
 }

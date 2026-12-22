@@ -10,9 +10,14 @@ export function demo(offset = 0): Simulation {
   login.hook(offset, 'UserPromptSubmit');
   login.hook(offset + 900, 'PreToolUse', { tool: 'Read', toolUseId: 'd1' });
   login.hook(offset + 2_400, 'PostToolUse', { tool: 'Read', toolUseId: 'd1' });
-  const explorers: Task[] = ['Find the login form', 'Find the session code', 'Find the tests'].map((description) => ({
+  const explorers: Task[] = [
+    ['Find the login form', 'Login form is in LoginForm.tsx'],
+    ['Find the session code', 'Sessions expire in auth/session.ts'],
+    ['Find the tests', 'Tests live in login.test.ts'],
+  ].map(([description, result]) => ({
     type: 'Explore',
-    description,
+    description: description!,
+    result: result!,
     steps: [['Grep', 3_000], ['WebSearch', 5_000], ['Read', 6_000], ['Grep', 5_000], ['Read', 9_000]],
   }));
   sim.run(login, 'main', { type: 'main', team: [...explorers, { type: 'worker', description: 'Write the fix', steps: [['Read', 3_000], ['Edit', 6_000], ['Bash', 26_000]] }] }, offset + 3_000);
@@ -26,7 +31,10 @@ export function demo(offset = 0): Simulation {
     login.hook(at + 20, 'SubagentStart', child);
     sim.signals.push({ kind: 'meta', at: at + 50, sessionId: login.id, agentId: child.agentId, toolUseId });
   };
+  login.hook(offset + 2_600, 'PostToolUse', { tool: 'Edit', toolUseId: 'd0', file: 'src/auth/session.ts' });
   start(offset + 5_000, {}, reviewer, 'Review the fix');
+  login.hook(offset + 7_000, 'PostToolUse', { ...reviewer, tool: 'Read', toolUseId: 'd5', file: 'src/auth/session.ts' });
+  login.hook(offset + 9_000, 'PreToolUse', { ...reviewer, tool: 'SendMessage', toolUseId: 'd6', message: { to: 'team-lead', summary: 'Fix looks right, starting tests' } });
   start(offset + 11_000, reviewer, tester, 'Run the login tests');
   start(offset + 11_200, reviewer, linter, 'Check code style');
   login.hook(offset + 12_000, 'PreToolUse', { ...linter, tool: 'Bash', toolUseId: 'd2' });
