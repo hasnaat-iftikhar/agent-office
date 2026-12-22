@@ -59,10 +59,38 @@ jobs:
         with:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build ${{ matrix.args }}
+      - name: Choose the Mac signature
+        if: matrix.name == 'macos'
         env:
-          # Ad-hoc signature. Without one, Apple Silicon reports a downloaded app as damaged.
-          APPLE_SIGNING_IDENTITY: '-'
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            # Ad-hoc signature. Without one, Apple Silicon reports a downloaded app as damaged.
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "::warning::No Apple certificate, so macOS will block this app for other people."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/AuthKey_$API_KEY.p8"
+          printf '%s' "$API_KEY_P8" > "$key"
+          {
+            echo "APPLE_CERTIFICATE=$(printf '%s' "$CERTIFICATE" | tr -d '\r\n')"
+            echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD"
+            echo "APPLE_API_ISSUER=$API_ISSUER"
+            echo "APPLE_API_KEY=$API_KEY"
+            echo "APPLE_API_KEY_PATH=$key"
+            echo "MAC_NOTARIZED=yes"
+          } >> "$GITHUB_ENV"
+      - run: pnpm tauri build ${{ matrix.args }}
+      - name: Check that macOS accepts the app
+        if: env.MAC_NOTARIZED == 'yes'
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" ${{ matrix.bundle }}
+          xcrun stapler validate "$RUNNER_TEMP/dmg/Agent Office.app"
+          spctl --assess --type execute --verbose "$RUNNER_TEMP/dmg/Agent Office.app"
       - uses: actions/upload-artifact@v7
         with:
           name: agent-office-${{ matrix.name }}
