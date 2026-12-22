@@ -110,15 +110,11 @@ class CellView {
     if (look === this.drawn) return;
     this.drawn = look;
 
-    let w = Math.round(width - 14);
-    let h = Math.round(height - PLATE - 10);
-    // A room you have stepped into keeps its whole picture.
-    if (this.inside) {
-      w = Math.min(w, Math.round((h * ROOM.width) / ROOM.height));
-      h = Math.min(h, Math.round((w * ROOM.height) / ROOM.width));
-    }
+    // Every room keeps its whole picture. Space left over goes to the wall around it.
+    const w = Math.round(Math.min(width - 14, ((height - PLATE - 10) * ROOM.width) / ROOM.height));
+    const h = Math.round((w * ROOM.height) / ROOM.width);
     const x = Math.round((width - w) / 2);
-    const y = 5;
+    const y = Math.round((height - PLATE - h) / 2);
     const inner = { x: x + EDGE, y: y + EDGE, w: w - 2 * EDGE, h: h - 2 * EDGE };
 
     this.frame.clear();
@@ -127,7 +123,7 @@ class CellView {
     this.frame.rect(x - 4, y + h + 2, w + 8, 3).fill(WALL.ledge).rect(x - 4, y + h + 2, w + 8, 1).fill(WALL.ledgeLight).rect(x - 2, y + h + 5, w + 4, 2).fill(WALL.frame);
     this.mask.clear().rect(inner.x, inner.y, inner.w, inner.h).fill(0xffffff);
 
-    // The room covers the window with the desk in the middle. A wide window loses some floor and ceiling, not the head.
+    // Covers the window. Rounding can leave a pixel over, which comes off the side away from the desk.
     const scale = Math.max(inner.w / ROOM.inner.width, inner.h / ROOM.inner.height);
     const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
     const left = clamp(inner.x + inner.w / 2 - ROOM.focus * scale, inner.x + inner.w - (ROOM.inner.x + ROOM.inner.width) * scale, inner.x - ROOM.inner.x * scale);

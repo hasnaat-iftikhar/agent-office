@@ -448,7 +448,7 @@ export class App {
     const items = this.panel?.kind === 'list' ? this.panel.items() : [];
     const inside = this.inside();
     const open = this.panel?.kind === 'card' && inside;
-    const project = this.place.level === 'office' ? this.place.project : undefined;
+    const project = this.place.level === 'building' ? undefined : this.place.project;
     const isEmpty = grid.cells.every((cell) => !cell);
     if (
       !this.changed([
@@ -484,14 +484,15 @@ export class App {
     this.empty.textContent = this.place.level === 'building' ? 'Nobody is in. Start a Claude Code conversation and its office opens here.' : 'Nobody is in this room right now.';
 
     const option = (list: 'pinned' | 'hidden' | 'muted', off: string, on: string) =>
-      project !== undefined && el('button', { onClick: () => this.toggle(list, project) }, this.settings[list].includes(project) ? on : off);
+      project === undefined
+        ? el('button', { disabled: true, title: 'Open a project first' }, off)
+        : el('button', { onClick: () => this.toggle(list, project) }, this.settings[list].includes(project) ? on : off);
     const extra = overflow && el('button', { class: overflow.status === 'needs-you' ? 'needs' : '', onClick: () => this.openOverflow() }, overflow.label);
     const away = this.place.level === 'building' ? this.hiddenItems().length : 0;
     const stowed = away > 0 && el('button', { onClick: () => this.openHidden() }, `${away} hidden`);
     const footer = inside
       ? this.dock(inside.desk)
       : [option('pinned', 'Pin', 'Unpin'), option('muted', 'Mute', 'Unmute'), option('hidden', 'Hide', 'Show'), stowed, el('span', { class: 'space' }), extra].filter((each) => each);
-    this.footer.hidden = project === undefined && !extra && !stowed && !inside;
     this.footer.classList.toggle('dock', inside !== undefined);
     this.footer.replaceChildren(...(footer as Node[]));
 

@@ -3,7 +3,7 @@
 use tauri::{LogicalSize, WebviewWindow};
 
 pub const RATIO: f64 = 4.0 / 3.0;
-const SMALLEST: LogicalSize<f64> = LogicalSize::new(360.0, 360.0 / RATIO);
+const SMALLEST: LogicalSize<f64> = LogicalSize::new(480.0, 480.0 / RATIO);
 
 /// The largest office of the right shape inside a size, which may come from a version that let it be any shape.
 pub fn fit(width: f64, height: f64) -> LogicalSize<f64> {
