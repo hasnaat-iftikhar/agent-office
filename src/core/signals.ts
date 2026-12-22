@@ -1,0 +1,77 @@
+/** What the desktop shell sends the core. Prompts, commands and tool output never cross this line. */
+
+export interface ProjectRef {
+  /** Path that identifies the project: the git common dir, or the launch folder. */
+  key: string;
+  name: string;
+  /** Parent folder name, used to tell apart projects with the same name. */
+  parent: string;
+}
+
+export interface Place {
+  project: ProjectRef;
+  /** Folder inside the project where the session started, if not its root. */
+  sub?: string;
+  branch?: string;
+}
+
+export type HookName =
+  | 'UserPromptSubmit'
+  | 'PreToolUse'
+  | 'PostToolUse'
+  | 'PostToolUseFailure'
+  | 'PermissionRequest'
+  | 'PermissionDenied'
+  | 'Notification'
+  | 'Interrupt'
+  | 'SubagentStart'
+  | 'SubagentStop'
+  | 'Stop'
+  | 'StopFailure'
+  | 'SessionEnd';
+
+export interface HookSignal {
+  kind: 'hook';
+  at: number;
+  event: HookName;
+  sessionId: string;
+  place: Place;
+  title?: string;
+  agentId?: string;
+  agentType?: string;
+  tool?: string;
+  toolUseId?: string;
+  /** Set on PreToolUse of the Agent tool. */
+  spawn?: { type?: string; description?: string };
+  /** Set on PostToolUse of the Agent tool. */
+  spawnedAgentId?: string;
+  notification?: string;
+}
+
+/** Read from the subagent's .meta.json, which is undocumented and may be absent. */
+export interface MetaSignal {
+  kind: 'meta';
+  at: number;
+  sessionId: string;
+  agentId: string;
+  toolUseId: string;
+  description?: string;
+}
+
+export interface RosterEntry {
+  sessionId: string;
+  place: Place;
+  startedAt: number;
+  name?: string;
+  status?: 'busy' | 'waiting' | 'idle';
+  waitingFor?: string;
+}
+
+/** One full answer of `claude agents --json`. */
+export interface RosterSignal {
+  kind: 'roster';
+  at: number;
+  sessions: RosterEntry[];
+}
+
+export type Signal = HookSignal | MetaSignal | RosterSignal;

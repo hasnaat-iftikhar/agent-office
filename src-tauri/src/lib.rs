@@ -1,0 +1,207 @@
+mod place;
+mod roster;
+mod server;
+mod settings;
+mod signal;
+
+use serde_json::Value;
+use settings::{hooks_snippet, Store};
+use signal::Signal;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_window_state::StateFlags;
+
+const SWITCH_SHORTCUT: &str = "CmdOrCtrl+Alt+O";
+
+/// Signals that arrive before the page is ready. `None` once it is.
+struct Early(Mutex<Option<Vec<Signal>>>);
+
+#[tauri::command]
+fn ready(early: State<Early>) -> Vec<Signal> {
+    early.0.lock().unwrap().take().unwrap_or_default()
+}
+
+#[tauri::command]
+fn load_ui(store: State<Mutex<Store>>) -> Value {
+    store.lock().unwrap().settings.ui.clone()
+}
+
+#[tauri::command]
+fn save_ui(store: State<Mutex<Store>>, ui: Value) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    store.settings.ui = ui;
+    store.save()
+}
+
+#[tauri::command]
+fn snippet(store: State<Mutex<Store>>) -> String {
+    hooks_snippet(&store.lock().unwrap().settings.token)
+}
+
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// Resizes the widget and keeps all of it on the screen it is on.
+#[tauri::command]
+fn resize(window: WebviewWindow, width: f64, height: f64, resizable: bool) -> tauri::Result<()> {
+    window.set_resizable(true)?;
+    window.set_size(LogicalSize::new(width, height))?;
+    window.set_resizable(resizable)?;
+    let (Some(monitor), Ok(at)) = (window.current_monitor()?, window.outer_position()) else {
+        return Ok(());
+    };
+    let size = LogicalSize::new(width, height).to_physical::<i32>(monitor.scale_factor());
+    let (origin, area) = (monitor.position(), monitor.size());
+    let x =
+        at.x.min(origin.x + area.width as i32 - size.width)
+            .max(origin.x);
+    let y =
+        at.y.min(origin.y + area.height as i32 - size.height)
+            .max(origin.y);
+    if (x, y) != (at.x, at.y) {
+        window.set_position(PhysicalPosition::new(x, y))?;
+    }
+    Ok(())
+}
+
+/// Test data for the reducer, without titles or task descriptions. On only when AGENT_OFFICE_RECORD names a file.
+fn recorder() -> impl FnMut(&Signal) {
+    let mut file = std::env::var_os("AGENT_OFFICE_RECORD").and_then(|path| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    });
+    move |signal| {
+        let Some(file) = file.as_mut() else { return };
+        let mut signal = signal.clone();
+        match &mut signal {
+            Signal::Hook(hook) => {
+                hook.title = None;
+                if let Some(spawn) = hook.spawn.as_mut() {
+                    spawn.description = None;
+                }
+            }
+            Signal::Meta(meta) => meta.description = None,
+            Signal::Roster(roster) => roster.sessions.iter_mut().for_each(|s| s.name = None),
+        }
+        if let Ok(line) = serde_json::to_string(&signal) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let menu = Menu::with_items(
+        app,
+        &[
+            &item("switch", "Switch between strip and office")?,
+            &item("visible", "Show or hide")?,
+            &item("private", "Private names on or off")?,
+            &item("setup", "Set up hooks")?,
+            &PredefinedMenuItem::separator(app)?,
+            &item("quit", "Quit Agent Office")?,
+        ],
+    )?;
+    let mut builder = TrayIconBuilder::new().menu(&menu).tooltip("Agent Office");
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "quit" => app.exit(0),
+            "visible" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = if window.is_visible().unwrap_or(true) {
+                        window.hide()
+                    } else {
+                        window.show()
+                    };
+                }
+            }
+            id => {
+                let _ = app.emit("menu", id);
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_window_state::Builder::new().with_state_flags(StateFlags::POSITION).build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let _ = app.emit("menu", "switch");
+                    }
+                })
+                .build(),
+        )
+        .manage(Early(Mutex::new(Some(Vec::new()))))
+        .invoke_handler(tauri::generate_handler![ready, load_ui, save_ui, snippet, notify, resize])
+        .setup(|app| {
+            let store = Store::open(&app.path().app_config_dir()?)?;
+            let token = store.settings.token.clone();
+            app.manage(Mutex::new(store));
+            tray(app.handle())?;
+            // Another app may own the shortcut. The widget works without it.
+            if let Err(error) = app.global_shortcut().register(SWITCH_SHORTCUT) {
+                eprintln!("shortcut {SWITCH_SHORTCUT} is taken: {error}");
+            }
+
+            let (signals, inbox) = channel();
+            let alert = Arc::new(AtomicBool::new(false));
+            if let Err(error) = server::start(token, signals.clone()) {
+                eprintln!("cannot listen on port {}: {error}", server::PORT);
+                let _ = app.notification().builder().title("Agent Office cannot hear Claude Code").body(format!("Port {} is in use by another app.", server::PORT)).show();
+            }
+            roster::start(alert.clone(), signals);
+
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let mut record = recorder();
+                for signal in inbox {
+                    record(&signal);
+                    if matches!(&signal, Signal::Hook(h) if h.event == "PermissionRequest" || h.event == "Notification") {
+                        alert.store(true, Ordering::Relaxed);
+                    }
+                    let early = handle.state::<Early>();
+                    let mut early = early.0.lock().unwrap();
+                    match early.as_mut() {
+                        Some(waiting) => waiting.push(signal),
+                        None => {
+                            let _ = handle.emit("signal", &signal);
+                        }
+                    }
+                }
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("Agent Office could not start");
+}
