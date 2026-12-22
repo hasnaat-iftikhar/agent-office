@@ -82,7 +82,7 @@ class CellView {
   private readonly hotspots = new Container();
   private readonly hint = new Container();
   private readonly title = label(17, 0xf4f2ec);
-  private readonly detail = label(14, 0xb4b7c0);
+  private readonly detail = label(15, 0xb4b7c0);
   private badge: Container | undefined;
   private drawn = '';
   private cell: Cell | undefined;

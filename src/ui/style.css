@@ -29,7 +29,7 @@ h1, h2, h3 { font-weight: 400; }
 
 .strip { display: flex; align-items: center; width: 100%; max-width: 280px; height: 48px; padding: 0 8px; background: var(--panel); border: 3px solid var(--line); clip-path: var(--notched); }
 .grip { flex: none; width: 12px; height: 24px; margin-right: 2px; cursor: grab; background: radial-gradient(circle, #6b7390 1.3px, transparent 1.6px) 0 0 / 6px 6px; }
-.count { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 13px; }
+.count { display: flex; align-items: center; gap: 6px; font-weight: 400; font-size: 16px; }
 .count span { font-weight: 400; color: var(--quiet); }
 .count + .count { border-left: 1px solid var(--line); border-radius: 0 6px 6px 0; }
 .count i, .dot { position: relative; display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; font: 15px/1 'Jersey 15', monospace; box-shadow: var(--frame); font-style: normal; color: #fff; background: #6a6780; }
