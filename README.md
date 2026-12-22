@@ -4,6 +4,10 @@
 
 **See what your Claude Code agents are doing, as a tiny pixel office on your desktop.**
 
+[![Latest release](https://img.shields.io/github/v/release/hasnaat-iftikhar/agent-office?label=release&color=3d63c9)](https://github.com/hasnaat-iftikhar/agent-office/releases/latest)
+[![MIT License](https://img.shields.io/badge/license-MIT-30a46c)](LICENSE)
+![macOS and Windows](https://img.shields.io/badge/macOS%20%7C%20Windows-282a30)
+
 [Install](#install) · [Connect Claude Code](#connect-claude-code) · [Problems and fixes](#problems-and-fixes) · [Contribute](CONTRIBUTING.md)
 
 ![A tour of Agent Office: a building with three projects, a team of agents at work, one agent's to-do list, and an agent raising a hand for permission](docs/images/demo.gif)
@@ -49,23 +53,26 @@ The strip, for when you want to get on with your own work:
 
 You need [Claude Code](https://code.claude.com/docs) in the terminal, an editor or the Claude desktop app.
 
-Download the installer from **[Releases](https://github.com/hasnaat-iftikhar/agent-office/releases/latest)**: the `.dmg` for macOS or the `.exe` for Windows.
+Download the installer from **[Releases](https://github.com/hasnaat-iftikhar/agent-office/releases/latest)**. It's under **Assets**:
+
+| Your computer | File |
+| --- | --- |
+| Mac, Apple silicon or Intel | The one that ends in `universal.dmg` |
+| Windows, 64-bit | The one that ends in `x64-setup.exe` |
 
 > [!IMPORTANT]
 > Agent Office is a free project without a paid Apple or Microsoft certificate, so your computer warns you the first time you open it. The steps below show how to allow it. Only do this for a file you downloaded from this repository. If you'd rather not, [build it yourself](CONTRIBUTING.md#run-it-on-your-computer).
 
 ### macOS
 
-One installer covers Apple silicon and Intel Macs.
-
 1. Open the `.dmg` file and drag **Agent Office** to **Applications**.
 2. Open **Agent Office** from Applications. macOS says **"Agent Office" Not Opened**. This is expected.
-3. Click **Done**. Don't click Move to Trash (or Move to Bin).
+3. Click **Done**. Don't click **Move to Trash** (or **Move to Bin**), because that deletes the app.
 4. Open the **Apple menu > System Settings > Privacy & Security**.
 5. Scroll down to **Security**. Next to the message about Agent Office, click **Open Anyway**.
 6. Confirm, and enter your Mac password if it asks.
 
-The office opens with a short demo. From now on it opens like any other app, though macOS may ask again after an update.
+The office opens with a short demo and helps you connect Claude Code. From now on it opens like any other app, though macOS may ask again after an update.
 
 ### Windows
 
@@ -80,7 +87,7 @@ The office opens with a short demo. From now on it opens like any other app, tho
 
 Claude Code has [hooks](https://code.claude.com/docs/en/hooks): it can tell another program when something happens. You connect Agent Office once, for all your projects.
 
-1. In Agent Office, click **Connect Claude Code**, then **Copy hooks**.
+1. In Agent Office, click **Connect Claude Code**, then **Copy hooks**. You can always find them again under **Set up hooks** in the menu bar or tray menu.
 2. Open your Claude Code settings file, or create it if it doesn't exist:
 
    | System | File |
@@ -113,7 +120,7 @@ The hooks contain a private key made for your computer. Keep them in your own se
 | Go back | **Esc**, or click a name at the top |
 | See an agent's to-do list, work, files or status | Click the object in the room, or the buttons below it |
 | Go to whoever needs you | Click **needs you** |
-| Hide the app | Red button. Open the app again to bring it back |
+| Hide the app | Red button, or **Cmd+W** on macOS. Open the app again to bring it back |
 | Shrink it to the strip | Yellow button |
 | Make it bigger, or put it back | Green button |
 | Switch between strip and office from anywhere | **Cmd+Option+O** on macOS, **Ctrl+Alt+O** on Windows |
@@ -144,7 +151,7 @@ The download is probably incomplete. Delete the app and the `.dmg`, then downloa
 </details>
 
 <details>
-<summary><b>I clicked Move to Trash</b></summary>
+<summary><b>The app is gone from Applications, or I clicked Move to Trash</b></summary>
 
 Drag Agent Office out of the Trash and back to **Applications**, or install it again from the `.dmg`.
 </details>
