@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Agent Office docs: install, connect and fix problems</title>
+    <meta name="description" content="Install Agent Office on macOS or Windows, connect Claude Code hooks, and fix common problems.">
+    <meta property="og:title" content="Agent Office docs: install, connect and fix problems">
+    <meta property="og:description" content="Install Agent Office on macOS or Windows, connect Claude Code hooks, and fix common problems.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://hasnaat-iftikhar.github.io/agent-office/docs.html">
+    <meta property="og:image" content="https://hasnaat-iftikhar.github.io/agent-office/social-preview.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="icon.png">
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <nav class="nav wrap">
+      <a class="brand" href="./"><img src="icon.png" alt="">Agent Office</a>
+      <a href="docs.html">Docs</a>
+      <a href="https://github.com/hasnaat-iftikhar/agent-office">GitHub</a>
+      <a href="https://github.com/hasnaat-iftikhar/agent-office/releases/latest">Download</a>
+    </nav>
+    <div class="wrap docs">
+      <aside class="toc"><a href="#install">Install</a><a href="#connect">Connect Claude Code</a><a href="#use">Use it</a><a href="#meanings">What things mean</a><a href="#how">How it works</a><a href="#privacy">Privacy</a><a href="#problems">Problems and fixes</a><a href="#build">Build it yourself</a></aside>
+      <main>
+        <h1>Documentation</h1>
+
+        <h2 id="install">Install</h2>
+        <p>You need <a href="https://code.claude.com/docs">Claude Code</a> in the terminal, an editor or the Claude desktop app. Download the installer from <a href="https://github.com/hasnaat-iftikhar/agent-office/releases/latest">Releases</a>, under <b>Assets</b>.</p>
+        <table><tr><th>Your computer</th><th>File</th></tr><tr><td>Mac, Apple silicon or Intel</td><td>The one that ends in <code>universal.dmg</code></td></tr><tr><td>Windows, 64-bit</td><td>The one that ends in <code>x64-setup.exe</code></td></tr></table>
+        <p class="note">Agent Office is a free project without a paid Apple or Microsoft certificate, so your computer warns you the first time you open it. Only allow a file you downloaded from <a href="https://github.com/hasnaat-iftikhar/agent-office">this repository</a>. If you'd rather not, <a href="#build">build it yourself</a>.</p>
+        <h3>macOS</h3>
+        <ol>
+          <li>Open the <code>.dmg</code> file and drag <b>Agent Office</b> to <b>Applications</b>.</li>
+          <li>Open it from Applications. macOS says <b>"Agent Office" Not Opened</b>. This is expected.</li>
+          <li>Click <b>Done</b>. Don't click <b>Move to Trash</b>, because that deletes the app.</li>
+          <li>Open the <b>Apple menu &gt; System Settings &gt; Privacy &amp; Security</b>.</li>
+          <li>Scroll to <b>Security</b>. Next to the message about Agent Office, click <b>Open Anyway</b>.</li>
+          <li>Confirm, and enter your Mac password if it asks.</li>
+        </ol>
+        <p>macOS may ask again after an update.</p>
+        <h3>Windows</h3>
+        <p class="note">The Windows installer builds, but nobody has tested it on a real PC yet. If you try it, please <a href="https://github.com/hasnaat-iftikhar/agent-office/issues">tell us how it went</a>.</p>
+        <ol>
+          <li>Open the <code>.exe</code> installer.</li>
+          <li>If you see <b>Windows protected your PC</b>, click <b>More info</b>, then <b>Run anyway</b>.</li>
+          <li>Follow the installer, then open <b>Agent Office</b> from the Start menu.</li>
+        </ol>
+
+        <h2 id="connect">Connect Claude Code</h2>
+        <p>Claude Code has <a href="https://code.claude.com/docs/en/hooks">hooks</a>: it can tell another program when something happens. You connect Agent Office once, for all your projects.</p>
+        <ol>
+          <li>In Agent Office, click <b>Connect Claude Code</b>, then <b>Copy hooks</b>. You can find them again under <b>Set up hooks</b> in the menu bar or tray menu.</li>
+          <li>Open your Claude Code settings file, or create it. On macOS it is <code>~/.claude/settings.json</code>. On Windows it is <code>%USERPROFILE%\.claude\settings.json</code>.</li>
+          <li>Save a copy of the file, so you can go back.</li>
+          <li>Add the hooks:
+            <ul>
+              <li><b>Empty or new file:</b> paste everything you copied.</li>
+              <li><b>Other settings but no <code>"hooks"</code>:</b> add the <code>"hooks": { … }</code> part next to them, with a comma in between.</li>
+              <li><b>Already has <code>"hooks"</code>:</b> add each event to yours. When an event is in both, keep your entry and add ours to the same list.</li>
+            </ul>
+          </li>
+          <li>Start a Claude Code conversation and send a message. Your office opens by itself.</li>
+        </ol>
+        <p>Each event gets an entry like this one. Copy yours from the app, because it contains a private key made for your computer.</p>
+<pre><code>"Stop": [
+  {
+    "hooks": [
+      {
+        "type": "http",
+        "url": "http://127.0.0.1:47831/hook",
+        "headers": { "Authorization": "Bearer &lt;your key&gt;" },
+        "timeout": 1
+      }
+    ]
+  }
+]</code></pre>
+        <p class="note">Keep the hooks in your own settings file, not in a project's <code>.claude</code> folder that you share or commit.</p>
+
+        <h2 id="use">Use it</h2>
+        <table><tr><th>To do this</th><th>Do this</th></tr><tr><td>Go into an office, conversation or desk</td><td>Click its window, or use the arrow keys and <kbd>Enter</kbd></td></tr><tr><td>Go back</td><td><kbd>Esc</kbd>, or click a name at the top</td></tr><tr><td>See an agent's to-do list, work, files or status</td><td>Click the object in the room, or the buttons below it</td></tr><tr><td>Go to whoever needs you</td><td>Click <b>needs you</b></td></tr><tr><td>Hide the app</td><td>Red button, or <kbd>Cmd+W</kbd> on macOS. Open the app again to bring it back</td></tr><tr><td>Shrink it to the strip</td><td>Yellow button</td></tr><tr><td>Make it bigger, or put it back</td><td>Green button</td></tr><tr><td>Switch between strip and office from anywhere</td><td><kbd>Cmd+Option+O</kbd> on macOS, <kbd>Ctrl+Alt+O</kbd> on Windows</td></tr><tr><td>Turn off a project's notifications</td><td><b>Mute</b> in its office</td></tr><tr><td>Hide a project</td><td><b>Hide</b> in its office. <b>1 hidden</b> in the building brings it back</td></tr><tr><td>Quit</td><td>Agent Office icon in the menu bar or tray, then <b>Quit</b></td></tr></table>
+
+        <h2 id="meanings">What things mean</h2>
+        <table><tr><th>You see</th><th>It means</th></tr><tr><td>Notes on the board</td><td>The agent's to-do list. Green is done, blue is in progress and yellow is next.</td></tr><tr><td>Screen on the wall</td><td>The tools running right now. A split screen means several at once.</td></tr><tr><td>Books on the desk</td><td>Files the agent has read or changed.</td></tr><tr><td>Two or three people at one desk</td><td>Agents of the same type working in parallel.</td></tr><tr><td>"team 2"</td><td>This agent started two helpers of its own. Open it to see them.</td></tr><tr><td>Raised hand, yellow light</td><td>It needs you. Answer in Claude Code.</td></tr><tr><td>Green light and tick</td><td>It's finished.</td></tr></table>
+        <img src="images/strip.png" width="280" height="48" alt="A strip that counts who needs you, who is working and who is finished">
+
+        <h2 id="how">How it works</h2>
+<pre><code>Claude Code ──hooks──▶ Rust ──signals──▶ World ──views──▶ Interface</code></pre>
+        <ul>
+          <li><b>Rust</b> receives the hooks on <code>127.0.0.1:47831</code>, checks the key, drops private text and controls the window.</li>
+          <li><b>World</b> turns signals into projects, conversations and agents.</li>
+          <li><b>Interface</b> draws the rooms with PixiJS, and everything around them with plain DOM.</li>
+        </ul>
+        <p>Agent Office listens to these events: <code>UserPromptSubmit</code>, <code>PreToolUse</code>, <code>PostToolUse</code>, <code>PostToolUseFailure</code>, <code>PermissionRequest</code>, <code>PermissionDenied</code>, <code>Notification</code>, <code>Interrupt</code>, <code>SubagentStart</code>, <code>SubagentStop</code>, <code>Stop</code>, <code>StopFailure</code>, <code>SessionEnd</code>. It also runs <code>claude agents --json</code> now and then to check which conversations are still open, because hooks can miss a crash.</p>
+
+        <h2 id="privacy">Privacy</h2>
+        <p>Claude Code sends its events to your own computer. Agent Office doesn't connect to the internet.</p>
+        <ul>
+          <li><b>Keeps in memory:</b> project and conversation names, task names, to-do items, file names, tool names, and the first line of messages and reports between agents. They're gone when you quit.</li>
+          <li><b>Saves:</b> your settings, the hooks' private key, and the names and folders of projects you pin or hide.</li>
+          <li><b>Throws away:</b> your prompts, commands, code and tool results.</li>
+        </ul>
+        <p>Sharing your screen? Turn on <b>Private names</b> in the menu bar or tray menu.</p>
+
+        <h2 id="problems">Problems and fixes</h2>
+        <h3>macOS</h3>
+        <details><summary>"Agent Office" Not Opened</summary><p>This is the expected first-time warning. Click <b>Done</b>, then go to <b>System Settings &gt; Privacy &amp; Security</b> and click <b>Open Anyway</b>. Apple explains it in <a href="https://support.apple.com/guide/mac-help/mh40616/mac">Open a Mac app from an unknown developer</a>.</p></details>
+        <details><summary>There is no Open Anyway button</summary><p>The button only shows for about an hour after you try to open the app. Open Agent Office again, click <b>Done</b>, and go straight back. On a work or school Mac, your administrator may have turned the button off.</p></details>
+        <details><summary>macOS says the app is damaged</summary><p>The download is probably incomplete. Delete the app and the <code>.dmg</code>, then download it again. If it happens again, <a href="https://github.com/hasnaat-iftikhar/agent-office/issues">open an issue</a>.</p></details>
+        <details><summary>The app is gone from Applications, or I clicked Move to Trash</summary><p>Drag it from the Trash back to <b>Applications</b>, or install it again from the <code>.dmg</code>.</p></details>
+        <h3>Windows</h3>
+        <details><summary>Windows protected your PC</summary><p>Click <b>More info</b>, then <b>Run anyway</b>. If there is no <b>Run anyway</b>, your organization may have blocked it.</p></details>
+        <details><summary>Smart App Control blocked the app</summary><p>Smart App Control has <a href="https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003">no way to allow a single app</a>. You would have to turn it off for the whole computer, and we don't recommend that just for Agent Office.</p></details>
+        <details><summary>I use Claude Code inside WSL</summary><p>This setup isn't tested. <code>127.0.0.1</code> inside WSL can mean the Linux side, so the events may not reach the Windows app.</p></details>
+        <h3>Both</h3>
+        <details><summary>The office stays empty</summary><ol><li>Send a message in Claude Code. A new conversation shows up a few seconds after its first message.</li><li>Type <code>/hooks</code> in Claude Code in a terminal. You should see entries for <code>127.0.0.1:47831</code>. If not, the hooks are in the wrong file, or the file has a mistake such as a missing comma.</li><li>Remove <code>"disableAllHooks": true</code> from your settings if it's there.</li><li>Start a new Claude Code conversation.</li><li>In the building, look for a <b>hidden</b> button.</li></ol><p>Claude Code has to run on the same computer. Cloud and SSH conversations can't reach the app.</p></details>
+        <details><summary>"Agent Office cannot hear Claude Code"</summary><p>Another program is using port 47831. Quit it, then open Agent Office again. To find it:</p><pre><code># macOS
+lsof -nP -iTCP:47831 -sTCP:LISTEN
+
+# Windows
+netstat -ano | findstr 47831</code></pre></details>
+        <details><summary>The window disappeared</summary><p>Open Agent Office again, or click its icon in the menu bar or tray and choose <b>Show or hide</b>.</p></details>
+        <details><summary>The to-do board is empty</summary><p>Not every agent makes a to-do list. Agent Office also only sees changes made while it's running, so open it before you start.</p></details>
+        <details><summary>I want to remove it</summary><ol><li>Remove the entries with <code>127.0.0.1:47831</code> from your settings file, or put back the copy you saved.</li><li>Quit Agent Office.</li><li>On macOS, move it to the Trash. On Windows, uninstall it in <b>Settings &gt; Apps</b>.</li></ol></details>
+        <p>Something else? <a href="https://github.com/hasnaat-iftikhar/agent-office/issues">Open an issue</a> with your system, your Claude Code version (<code>claude --version</code>) and what you saw.</p>
+
+        <h2 id="build">Build it yourself</h2>
+        <p>You need <a href="https://nodejs.org">Node.js</a> 24, <a href="https://pnpm.io/installation">pnpm</a>, <a href="https://rustup.rs">Rust</a> and the <a href="https://v2.tauri.app/start/prerequisites/">Tauri requirements</a> for your system.</p>
+<pre><code>git clone https://github.com/hasnaat-iftikhar/agent-office.git
+cd agent-office
+pnpm install
+pnpm tauri build</code></pre>
+        <p>See <a href="https://github.com/hasnaat-iftikhar/agent-office/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> to send a change.</p>
+      </main>
+    </div>
+    <footer>
+      <div class="wrap">
+        Made by <a href="https://github.com/hasnaat-iftikhar">Hasnaat Iftikhar</a> in Lahore. <a href="https://github.com/hasnaat-iftikhar/agent-office/blob/main/LICENSE">MIT License</a>.<br>
+        Agent Office is an independent project. It isn't made or endorsed by Anthropic. Claude is a trademark of Anthropic.
+      </div>
+    </footer>
+  </body>
+</html>
