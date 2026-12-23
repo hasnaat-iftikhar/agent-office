@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Agent Office: see your Claude Code agents at work</title>
+    <meta name="description" content="A free, open-source desktop app that shows your Claude Code agents and subagents at work in a tiny pixel office. For macOS and Windows.">
+    <meta property="og:title" content="Agent Office: see your Claude Code agents at work">
+    <meta property="og:description" content="A free, open-source desktop app that shows your Claude Code agents and subagents at work in a tiny pixel office. For macOS and Windows.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://hasnaat-iftikhar.github.io/agent-office/">
+    <meta property="og:image" content="https://hasnaat-iftikhar.github.io/agent-office/social-preview.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="icon.png">
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <nav class="nav wrap">
+      <a class="brand" href="./"><img src="icon.png" alt="">Agent Office</a>
+      <a href="docs.html">Docs</a>
+      <a href="https://github.com/hasnaat-iftikhar/agent-office">GitHub</a>
+      <a href="https://github.com/hasnaat-iftikhar/agent-office/releases/latest">Download</a>
+    </nav>
+    <main class="wrap">
+      <header class="hero">
+        <h1>Agent Office</h1>
+        <p>See your Claude Code agents and subagents at work, in a tiny pixel office. Each one gets a desk, so you can tell who is busy, who is finished and who is waiting for you.</p>
+        <div class="buttons">
+          <a class="button main" href="https://github.com/hasnaat-iftikhar/agent-office/releases/latest">Download</a>
+          <a class="button" href="docs.html#install">How to install</a>
+        </div>
+        <div class="small">Free and open source. macOS and Windows. The Windows build has not been tested on a real PC yet.</div>
+      </header>
+
+      <section class="window demo" aria-label="Live demo">
+        <div class="window-bar">
+          <span>Live demo with made-up agents. Click a room.</span>
+          <button type="button" onclick="const f = document.getElementById('demo'); f.src = f.src">Replay</button>
+        </div>
+        <iframe id="demo" src="demo/?demo" title="Agent Office demo"></iframe>
+      </section>
+
+      <h2>What you get</h2>
+      <div class="grid">
+        <div class="card"><h3>Every project is an office</h3><p>Open one to see its conversations, then its agents, then the teams those agents started.</p></div>
+        <div class="card"><h3>It tells you when you're needed</h3><p>An agent waiting for permission raises a hand. One click takes you to it, however deep it is.</p></div>
+        <div class="card"><h3>Only real events</h3><p>An agent looks busy because Claude Code said it's running a tool.</p></div>
+        <div class="card"><h3>It only watches</h3><p>It never approves a permission, sends a prompt or touches your code.</p></div>
+        <div class="card"><h3>It stays on your computer</h3><p>No account, no server and no tracking.</p></div>
+        <div class="card"><h3>It stays out of the way</h3><p>Shrink it to a small strip that floats above your other windows.</p></div>
+      </div>
+
+      <h2>A look inside</h2>
+      <div class="grid pair">
+        <figure><img src="images/building.png" width="1440" height="1080" loading="lazy" alt="Three projects side by side, one with a raised hand"><figcaption>The building: one window per project.</figcaption></figure>
+        <figure><img src="images/conversation.png" width="1440" height="1080" loading="lazy" alt="A main agent, three explorers at one desk, a worker and a reviewer"><figcaption>A conversation: the main agent and its team.</figcaption></figure>
+        <figure><img src="images/todo.png" width="1440" height="1080" loading="lazy" alt="An agent's to-do list with two of four items done"><figcaption>The to-do list, pinned to the board.</figcaption></figure>
+        <figure><img src="images/needs-you.png" width="1440" height="1080" loading="lazy" alt="An agent waiting for permission to run a command"><figcaption>A raised hand and a yellow screen: it needs you.</figcaption></figure>
+      </div>
+
+      <h2>Set up in three steps</h2>
+      <div class="grid">
+        <div class="card"><h3>1. Install</h3><p>Get the <code>.dmg</code> or <code>.exe</code> from <a href="https://github.com/hasnaat-iftikhar/agent-office/releases/latest">Releases</a>. The app isn't signed, so your computer <a href="docs.html#install">asks you to allow it</a> the first time.</p></div>
+        <div class="card"><h3>2. Connect</h3><p>Copy the hooks from the app into your <a href="docs.html#connect">Claude Code settings</a>.</p></div>
+        <div class="card"><h3>3. Work</h3><p>Send a message in Claude Code. Your office opens by itself.</p></div>
+      </div>
+    </main>
+    <footer>
+      <div class="wrap">
+        Made by <a href="https://github.com/hasnaat-iftikhar">Hasnaat Iftikhar</a> in Lahore. <a href="https://github.com/hasnaat-iftikhar/agent-office/blob/main/LICENSE">MIT License</a>.<br>
+        Agent Office is an independent project. It isn't made or endorsed by Anthropic. Claude is a trademark of Anthropic.
+      </div>
+    </footer>
+  </body>
+</html>
